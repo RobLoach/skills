@@ -17,7 +17,8 @@
 #          onto a human's push and so would let it be overwritten.
 #   pr     `gh pr checkout`, which resolves fork remotes. The branch may be the user's
 #          own checkout, so a worktree holding it is reported, never taken. `--force`
-#          resets a leftover local branch, which cannot fast-forward after a force-push.
+#          resets a leftover local branch, which cannot fast-forward after a force-push,
+#          so one carrying unpushed commits is reported too.
 #          A fork's branch may come back renamed <owner>/<branch>, tracking the fork by
 #          URL or, without maintainer edits, refs/pull/<number>/head, which takes no
 #          push; so the caller looks the PR's head up itself rather than trusting it.
@@ -26,7 +27,8 @@
 #   0  Ready. Stdout is the worktree path.
 #   3  issue only: the rebase onto the default branch conflicted. It has been aborted
 #      and the worktree left in place.
-#   4  pr only: the PR branch is checked out by another worktree, named on stderr.
+#   4  pr only: the PR branch is checked out by another worktree, named on stderr, or
+#      exists locally with commits on no origin branch (count on stderr).
 #   5  The existing clone's origin is not <owner>/<repo> (e.g. the user's clone of a
 #      fork, with the real repository as `upstream`); its URL is on stderr. Nothing was
 #      changed.
@@ -98,6 +100,15 @@ if [ "$MODE" = pr ]; then
         if [ -n "$HOLDER" ]; then
             echo "$BRANCH is checked out by worktree $HOLDER"
             exit 4
+        fi
+        # `--force` resets the local branch to the PR head and the caller later deletes
+        # it, so commits on no origin branch (fetched above) would be lost.
+        if git show-ref --verify -q "refs/heads/$BRANCH"; then
+            AHEAD=$(git rev-list --count "refs/heads/$BRANCH" --not --remotes=origin)
+            if [ "$AHEAD" -ne 0 ]; then
+                echo "$BRANCH has $AHEAD local commit(s) not on origin"
+                exit 4
+            fi
         fi
     fi
     git worktree add --detach "$WT"

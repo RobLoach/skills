@@ -141,7 +141,7 @@ echo "setup-github-worktree.sh exited $?"
 
 On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path>`, and its branch (`git -C <worktree-path> branch --show-current`, possibly renamed `<owner>/<branch>` for a fork) as `<local-branch>` for Step 6.
 
-- **4** → another worktree (named on stderr) has the PR branch checked out, possibly the user's own. Report it and stop; never remove it or force-switch branches across worktrees.
+- **4** → another worktree (named on stderr) has the PR branch checked out, possibly the user's own, or the base clone's copy of the branch has commits not on origin (stderr gives the count). Report it and stop; never remove it, reset or delete the branch, or force-switch branches across worktrees.
 <!-- SHARED: github-worktree-exit-9 -->
 - **5** → the base clone's `origin` is not `<owner>/<repo>` (stderr shows the URL), e.g. the user's clone of a fork. Report it and stop; never re-point or rename the user's remotes.
 - **9** → a submodule could not be fetched (stderr names it); the worktree is still usable. If the work does not touch that submodule, continue without it. Otherwise [park](#parking) it, naming the submodule.
