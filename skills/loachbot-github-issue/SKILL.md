@@ -188,9 +188,10 @@ git push --force-with-lease="refs/heads/fix/issue-<number>:<remote-sha>" \
 echo "pushed=$(git rev-parse HEAD)"
 
 # Reuse an open PR from an earlier run. Keep `--head` a bare branch name; the
-# `<owner>:<branch>` form matches nothing here. A failed read is not "no PR": it would
-# open a duplicate.
-if ! PR_NUMBER=$(gh pr list --repo <owner>/<repo> --head fix/issue-<number> --state open --json number --jq '.[0].number // ""'); then
+# `<owner>:<branch>` form matches nothing here. A bare name also matches a fork's
+# same-named branch, so skip cross-repository PRs. A failed read is not "no PR": it
+# would open a duplicate.
+if ! PR_NUMBER=$(gh pr list --repo <owner>/<repo> --head fix/issue-<number> --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // ""'); then
     echo "cannot list open PRs; report it and stop" >&2
     exit 1
 fi
