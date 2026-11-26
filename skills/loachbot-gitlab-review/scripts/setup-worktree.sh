@@ -23,8 +23,10 @@
 # run and a push would land on the wrong fork.
 #
 # The worktree is recreated every run; the pushed fork branch is the source of truth.
-# Only the path goes to stdout; remote=, fork_branch=, target_branch=, resumed= and
-# rebased= (false: left unrebased because of others' commits) go to stderr.
+# Only the path goes to stdout. remote=, fork_branch=, target_branch= and resumed= go to
+# stderr as soon as they are known, so exits 3 and 5 carry them too: in issue mode the
+# fork branch is a guess otherwise. rebased= (false: left unrebased because of others'
+# commits) follows on 0 only.
 #
 # Exit codes:
 #   0  Ready. stdout is the worktree path.
@@ -151,6 +153,10 @@ if [ "$MODE" = issue ]; then
     fi
 fi
 [ -n "$FORK_BRANCH" ] || die "merge request !$IID has no source branch"
+echo "remote=$FORK_REMOTE"
+echo "fork_branch=$FORK_BRANCH"
+echo "target_branch=$TARGET_BRANCH"
+echo "resumed=$RESUMED"
 
 # issue mode takes whatever branch is newest, often somebody else's, unasked; mr mode is
 # a merge request the user chose to rebase. Author email is all git knows of "you", so a
@@ -208,9 +214,5 @@ fi
 git submodule sync --recursive
 git submodule update --init --recursive
 
-echo "remote=$FORK_REMOTE"
-echo "fork_branch=$FORK_BRANCH"
-echo "target_branch=$TARGET_BRANCH"
-echo "resumed=$RESUMED"
 echo "rebased=$REBASE"
 echo "$WT" >&3

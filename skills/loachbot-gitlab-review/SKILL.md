@@ -268,7 +268,7 @@ WT=$(bash <this skill's directory>/scripts/setup-worktree.sh <project> mr <iid>)
 echo "setup-worktree.sh exit $RC WT=$WT"
 ```
 
-Its stderr ends with `remote=fork-mr-<iid>`, the merge request's own remote for its fork. On **0**, the printed `WT=` is the `<worktree-path>` every later block works in. Act on the printed exit code:
+Its stderr carries `remote=fork-mr-<iid>`, the merge request's own remote for its fork. On **0**, the printed `WT=` is the `<worktree-path>` every later block works in. Act on the printed exit code:
 
 - **3** → the rebase conflicted and was aborted. Leave it to `loachbot-gitlab-mr`; report it and stop.
 - **6** → the branch lives in the project itself, not a fork, so pushing would rewrite the canonical repository. Report it and stop.

@@ -172,7 +172,7 @@ WT=$(bash <this skill's directory>/scripts/setup-worktree.sh <project> mr <iid>)
 echo "setup-worktree.sh exit $RC WT=$WT"
 ```
 
-Its stderr ends with `remote=fork-mr-<iid>`, the merge request's own remote for its fork. On **0**, the printed `WT=` is the `<worktree-path>` every later block works in. Act on the printed exit code:
+Its stderr carries `remote=fork-mr-<iid>`, the merge request's own remote for its fork. On **0**, the printed `WT=` is the `<worktree-path>` every later block works in. Act on the printed exit code:
 
 - **3** → the rebase conflicted and was aborted. Resolve it only if the conflict is mechanical and you can say exactly why your resolution is right; conflicting logic you did not write is a Step 5 park. Never keep working in a half-rebased worktree. `WT=` is empty: `<worktree-path>` is the path above.
 - **4** → another live worktree (named on stderr) has the branch. Remove it only if it is a LoachBot worktree under `<project>.worktrees/` and `git -C <stale-path> status --short` prints nothing: `git worktree remove <stale-path>`, then `git worktree prune`, and rerun. Otherwise it may hold somebody's uncommitted work: report it and stop.
