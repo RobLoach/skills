@@ -13,8 +13,11 @@
 # `gh pr checks` exits 1 for failed checks, for no checks, and for a dropped connection,
 # so the verdict comes from `--json bucket` instead; a failed read is retried, not failed.
 # A workflow not registered yet looks like no CI, so "no CI" is believed only after
-# LOACHBOT_CHECKS_EMPTY_PROBES empty rollups. Polls with `sleep` rather than GNU
-# `timeout`, absent on macOS.
+# LOACHBOT_CHECKS_EMPTY_PROBES empty rollups. Likewise a fast workflow can go green
+# before a slower one (or an app check, or a workflow_run) registers, so a pass counts
+# only when two consecutive polls are all-passing over the same number of checks; a
+# failure needs no second look. Polls with `sleep` rather than GNU `timeout`, absent on
+# macOS.
 #
 # A `continue-on-error: true` step fails without failing its job. Unlike drupal.org's
 # template-imposed `allow_failure` it is hand-written, usually meaning "known noisy", so
@@ -88,6 +91,7 @@ STATUS=8
 EMPTY=0
 SEEN=0
 PROBLEM=
+PASSED=
 ATTEMPT=0
 OUT_OF_TIME=0
 while [ "$ATTEMPT" -lt "$ATTEMPTS" ]; do
@@ -100,6 +104,9 @@ while [ "$ATTEMPT" -lt "$ATTEMPTS" ]; do
         sleep "$INTERVAL"
     fi
     PROBLEM=
+    # The previous poll's passing count, kept only if this poll passes too.
+    PREV_PASSED=$PASSED
+    PASSED=
 
     # Cleared once matched: the checks read below then belong to the expected commit.
     if [ -n "$EXPECTED" ]; then
@@ -112,15 +119,20 @@ while [ "$ATTEMPT" -lt "$ATTEMPTS" ]; do
         EXPECTED=
     fi
 
-    if BUCKETS=$(gh pr checks "$NUMBER" --repo "$OWNER/$REPO" --json bucket,state \
+    if READ=$(gh pr checks "$NUMBER" --repo "$OWNER/$REPO" --json bucket,state \
         --jq '[.[] | if .state == "ACTION_REQUIRED" then "action" else .bucket end]
-              | unique | join(" ")' 2>"$ERR"); then
+              | (unique | join(" ")) + "|" + (length | tostring)' 2>"$ERR"); then
+        BUCKETS=${READ%|*}
+        COUNT=${READ##*|}
         case " $BUCKETS " in
             *" fail "*) STATUS=1; break ;;
             *" cancel "* | *" action "*) STATUS=7; break ;;
             *" pending "*) SEEN=1; continue ;;
             "  ") ;; # No checks yet; fall through to the empty-probe count.
-            *) STATUS=0; break ;;
+            *)
+                [ "$PREV_PASSED" != "$COUNT" ] || { STATUS=0; break; }
+                PASSED=$COUNT
+                continue ;;
         esac
     fi
 
@@ -148,6 +160,8 @@ if [ "$STATUS" -eq 8 ]; then
     if [ -n "$PROBLEM" ]; then
         printf '%s\n' "$PROBLEM" >&2
         echo "could not read the checks; not treating that as passing" >&2
+    elif [ -n "$PASSED" ]; then
+        echo "checks passed once but were not confirmed by a second poll; run this again" >&2
     elif [ "$OUT_OF_TIME" -eq 1 ]; then
         echo "checks still pending at the ${CEILING}s ceiling; run this again" >&2
     else
