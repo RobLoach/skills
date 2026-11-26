@@ -100,9 +100,9 @@ Going most-recently-updated first, a PR is actionable unless its title ends with
 bash <this skill's directory>/scripts/check-parked.sh <owner> <repo> <number> pr
 ```
 
-- **0** → answered; the PR is actionable. The printed replies are clarification for Steps 3-4 (they may come from other users, which Step 3 filters out).
-- **6** → no answer yet. Skip the PR.
-- **5** → the PR could not be read, or the suffix was added by hand. Skip it and tell the user.
+- **0** → answered; the PR is actionable. The printed replies, yours only, are clarification for Steps 3-4.
+- **6** → no answer from you yet (other users' comments do not count). Skip the PR.
+- **5** → the PR or the logged-in user could not be read, or the suffix was added by hand. Skip it and tell the user.
 
 Pick the first actionable PR; if none, report "Nothing to do" and stop. Search results lag, so confirm it is still an open draft:
 

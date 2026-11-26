@@ -8,15 +8,16 @@
 #
 # A parking run comments first and renames second, so a reply is anything after the
 # newest parking rename. `pr` also counts inline review comments and review summaries.
-# Bots (CI reporters, dependency updaters) comment on their own schedule, so they never
-# count as an answer.
+# Only your own replies count: on a public repository anyone can comment, and a reply
+# here becomes the fix's instructions. The bot posts as you, so its own comments carry
+# <!-- loachbot:parked --> or <!-- loachbot:reply --> markers, which drop them here.
 #
 # Exit codes:
-#   0  Answered. The replies are printed, one JSON object per line.
-#   6  Parked, but nobody has answered yet. Skip the item.
-#   5  Nothing to measure replies against: either the item could not be read, or no
-#      parking rename exists because the suffix was added by hand. Which one is named
-#      on stderr. Skip the item and mention it to the user.
+#   0  Answered. Your replies are printed, one JSON object per line.
+#   6  Parked, but you have not answered yet. Skip the item.
+#   5  Nothing to measure replies against: either the item or the logged-in user could
+#      not be read, or no parking rename exists because the suffix was added by hand.
+#      Which one is named on stderr. Skip the item and mention it to the user.
 
 set -euo pipefail
 
@@ -35,12 +36,18 @@ KIND=${4:-issue}
 ERR=$(mktemp)
 trap 'rm -f "$ERR"' EXIT
 
-# A bot is flagged by its account type, but an app's login ends in [bot] either way.
-HUMAN='def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not);'
+if ! AUTHOR=$(gh api user --jq '.login' 2>"$ERR") || [ -z "$AUTHOR" ]; then
+    cat "$ERR" >&2
+    echo "cannot read the logged-in user" >&2
+    exit 5
+fi
+export AUTHOR
+
+MINE='def mine: .user.login == env.AUTHOR and ((.body // "") | test("<!-- loachbot:(parked|reply) -->") | not);'
 
 # <description> <endpoint> <jq filter>: prints the filtered result, or exits 5.
 read_api() {
-    if ! gh api --paginate "$2" --jq "$HUMAN $3" 2>"$ERR"; then
+    if ! gh api --paginate "$2" --jq "$MINE $3" 2>"$ERR"; then
         cat "$ERR" >&2
         echo "cannot read the $1 of $OWNER/$REPO#$NUMBER" >&2
         exit 5
@@ -60,17 +67,17 @@ fi
 export PARKED
 
 REPLIES=$(read_api comments "repos/$OWNER/$REPO/issues/$NUMBER/comments" \
-    '.[] | select(.created_at > env.PARKED and human) | {author: .user.login, created_at, body}')
+    '.[] | select(.created_at > env.PARKED and mine) | {author: .user.login, created_at, body}')
 
 INLINE=
 REVIEWS=
 if [ "$KIND" = "pr" ]; then
     INLINE=$(read_api "review comments" "repos/$OWNER/$REPO/pulls/$NUMBER/comments" \
-        '.[] | select(.created_at > env.PARKED and human) | {author: .user.login, created_at, path, body}')
+        '.[] | select(.created_at > env.PARKED and mine) | {author: .user.login, created_at, path, body}')
     # A review summary is where an answer often goes, and it is neither kind of comment.
     # An empty body is a bare approval or the shell around inline comments counted above.
     REVIEWS=$(read_api reviews "repos/$OWNER/$REPO/pulls/$NUMBER/reviews" \
-        '.[] | select(.submitted_at != null and .submitted_at > env.PARKED and (.body // "") != "" and human)
+        '.[] | select(.submitted_at != null and .submitted_at > env.PARKED and (.body // "") != "" and mine)
              | {author: .user.login, created_at: .submitted_at, body}')
 fi
 

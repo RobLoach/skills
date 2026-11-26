@@ -100,9 +100,9 @@ Walk the issues newest first. A title without ` (Needs Info)` is actionable. One
 bash <this skill's directory>/scripts/check-parked.sh <owner> <repo> <number>
 ```
 
-- **0** → answered; the printed replies are clarification for Step 2. Actionable.
-- **6** → no answer yet. Skip it.
-- **5** → the issue could not be read, or the suffix was added by hand. Skip it and tell the user.
+- **0** → answered; the printed replies, yours only, are clarification for Step 2. Actionable.
+- **6** → no answer from you yet (other users' comments do not count). Skip it.
+- **5** → the issue or the logged-in user could not be read, or the suffix was added by hand. Skip it and tell the user.
 
 Pick the first actionable issue; if there is none, report "Nothing to do" and stop.
 
