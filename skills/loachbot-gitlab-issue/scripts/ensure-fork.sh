@@ -19,9 +19,10 @@
 # A 404 is confirmed by a second read before /do:fork is posted, so one dropped
 # connection cannot put a duplicate fork request on the issue.
 #
-# The three waits share one 8-minute deadline, whatever LOACHBOT_FORK_POLL and
-# LOACHBOT_FORK_MAX_POLLS say: a call killed by its tool timeout ends with no exit code,
-# and a retry would post the /do: comments again.
+# The three waits poll every 5s for up to 96 polls each by default, and share one
+# 8-minute deadline whatever LOACHBOT_FORK_POLL and LOACHBOT_FORK_MAX_POLLS say: a call
+# killed by its tool timeout ends with no exit code, and a retry would post the /do:
+# comments again.
 #
 # Emits one JSON object: fork_path, fork_id, fork_ssh_url (the git.drupal.org URL to push
 # to), created (this run asked for the fork), access_via ("existing" | "comment").
@@ -52,7 +53,7 @@ FORK_PATH="issue/$PROJECT-$IID"
 FORK_ENC="issue%2F$PROJECT-$IID"
 
 POLL_SECONDS=${LOACHBOT_FORK_POLL:-5}
-MAX_POLLS=${LOACHBOT_FORK_MAX_POLLS:-24}
+MAX_POLLS=${LOACHBOT_FORK_MAX_POLLS:-96}
 DEADLINE=480
 
 # A non-number would surface mid-wait as a `seq` or `[` error after /do: was posted.

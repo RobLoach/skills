@@ -5,9 +5,10 @@
 # Usage: bash scripts/poll-issue.sh claim|handback <project> <issue-iid>
 #
 # /do: commands are queued for drupalbot rather than answered: the comment lands at once
-# and the assignment or label follows seconds later, or never. So this polls, for at
-# most 8 minutes whatever LOACHBOT_CLAIM_POLL and LOACHBOT_CLAIM_MAX_POLLS say: a call
-# killed by its tool timeout ends with no exit code, and a retry would post again.
+# and the assignment or label follows seconds later, or never. So this polls, every 5s
+# for up to 96 polls by default, and for at most 8 minutes whatever LOACHBOT_CLAIM_POLL
+# and LOACHBOT_CLAIM_MAX_POLLS say: a call killed by its tool timeout ends with no exit
+# code, and a retry would post again.
 #
 #   claim     Posts `/do:assign me` (GitLab's /assign needs a project role contributors
 #             lack) and waits until you are assigned. /do:assign *adds* an assignee, so
@@ -38,7 +39,7 @@ IID=$3
 LABEL=state::needsReview
 
 POLL_SECONDS=${LOACHBOT_CLAIM_POLL:-5}
-MAX_POLLS=${LOACHBOT_CLAIM_MAX_POLLS:-24}
+MAX_POLLS=${LOACHBOT_CLAIM_MAX_POLLS:-96}
 DEADLINE=480
 
 # A non-number would surface mid-wait as a `seq` or `sleep` error after /do: was posted.
