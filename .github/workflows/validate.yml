@@ -38,3 +38,7 @@ jobs:
 
       - name: Validate skills
         run: python3 .github/scripts/validate-skills.py
+
+      # Runs the scripts against canned API responses; nothing leaves the runner.
+      - name: Test scripts
+        run: bash tests/run.sh

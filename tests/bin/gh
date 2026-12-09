@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#
+# A fake `gh` for tests/run.sh. Each call prints a fixture from $FAKE/gh/, run through
+# the real `jq -r` when the call carries `--jq`:
+#
+#   gh api <endpoint>        <endpoint with [^A-Za-z0-9._-] as "_">.json
+#   gh search issues|prs     search-issues.json, search-prs.json
+#   gh pr view <n>           pr-view-<n>.json
+#   gh pr checks <n>         pr-checks-<n>.json
+#
+# A missing fixture is a failed request. Every call is appended to $FAKE/calls. Writes
+# (`gh api -X POST`, `--method POST`) are recorded and succeed with `{}`.
+
+set -euo pipefail
+
+echo "gh $*" >>"$FAKE/calls"
+
+FILTER=
+WRITE=false
+WORDS=()
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --jq)
+            FILTER=$2
+            shift 2
+            ;;
+        -X | --method)
+            [ "$2" = GET ] || WRITE=true
+            shift 2
+            ;;
+        --repo | --json | --limit | --sort | -f | -F | --field) shift 2 ;;
+        --*) shift ;;
+        *)
+            WORDS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+key() { printf '%s' "$1" | sed 's/[^A-Za-z0-9._-]/_/g'; }
+
+case "${WORDS[0]:-} ${WORDS[1]:-}" in
+    "api "*) NAME=$(key "${WORDS[1]}") ;;
+    "search issues") NAME=search-issues ;;
+    "search prs") NAME=search-prs ;;
+    "pr view") NAME="pr-view-${WORDS[2]}" ;;
+    "pr checks") NAME="pr-checks-${WORDS[2]}" ;;
+    *)
+        echo "fake gh: no handler for ${WORDS[*]}" >&2
+        exit 1
+        ;;
+esac
+
+if [ "$WRITE" = true ]; then
+    echo '{}'
+    exit 0
+fi
+
+FILE="$FAKE/gh/$NAME.json"
+if [ ! -f "$FILE" ]; then
+    echo "gh: Not Found (no fixture $NAME.json)" >&2
+    exit 1
+fi
+if [ -n "$FILTER" ]; then
+    jq -r "$FILTER" "$FILE"
+else
+    cat "$FILE"
+fi

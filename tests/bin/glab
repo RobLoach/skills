@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#
+# A fake `glab` for tests/run.sh. `glab api <endpoint>` prints the fixture
+# $FAKE/glab/<key>.json, where <key> is the endpoint with every character outside
+# [A-Za-z0-9._-] turned into "_", prefixed "<METHOD>." for anything but a GET. A missing
+# fixture is a failed request, as a 404 is to the real one. Every call is appended to
+# $FAKE/calls, so a test can assert on what was - and was not - written.
+
+set -euo pipefail
+
+echo "glab $*" >>"$FAKE/calls"
+
+if [ "${1:-}" != api ]; then
+    # issue note, mr update, mr note create: recorded above, and they succeed.
+    exit 0
+fi
+shift
+
+METHOD=GET
+ENDPOINT=
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --hostname | -f | -F) shift 2 ;;
+        -X)
+            METHOD=$2
+            shift 2
+            ;;
+        --paginate) shift ;;
+        *)
+            [ -n "$ENDPOINT" ] || ENDPOINT=$1
+            shift
+            ;;
+    esac
+done
+
+KEY=$(printf '%s' "$ENDPOINT" | sed 's/[^A-Za-z0-9._-]/_/g')
+[ "$METHOD" = GET ] || KEY="$METHOD.$KEY"
+FILE="$FAKE/glab/$KEY.json"
+if [ ! -f "$FILE" ]; then
+    echo "glab: 404 for $METHOD $ENDPOINT (no fixture $KEY.json)" >&2
+    exit 1
+fi
+cat "$FILE"
