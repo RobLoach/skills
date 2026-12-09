@@ -8,11 +8,9 @@ metadata:
 ---
 # LoachBot Status
 
-The other LoachBot skills each work one item and stop, and every one of them hands
-something back to you: a question, a review, a thread to resolve. This skill is the view
-across all of them - what is waiting on you, and what is waiting on a fixer.
-
-It reads and reports. It changes nothing, on either service.
+Every other LoachBot skill works one item and hands something back to you: a question, a
+review, a thread to resolve. This is the view across all of them. It reads and reports,
+and changes nothing on either service.
 
 ## Prerequisites
 
@@ -22,14 +20,12 @@ It reads and reports. It changes nothing, on either service.
 - `glab`, authenticated for `git.drupalcode.org`
   (`glab auth status --hostname git.drupalcode.org`), for drupal.org.
 
-Run every script below from this skill's directory. A service whose CLI is missing or
-logged out is left out of the report, and the report says so - a missing section must
-never read as "nothing waiting there".
+Run the scripts from this skill's directory. A service whose CLI is missing or logged out
+is reported as not checked, never as empty.
 
 ## Step 1: Read both services
 
-Run each of the two for which the CLI is installed. They are independent; run them in
-parallel.
+Run each of the two whose CLI is installed, in parallel.
 
 ```bash
 bash scripts/github-status.sh
@@ -58,9 +54,9 @@ heading with nothing under it. Every item is a link.
 
 ```
 **Waiting on you**
-- Answer: <link> - <title>            (kind `answer`)
-- Review: <link> - <title>            (kind `review`)
-- Resolve threads: <link> - <title>   (kind `threads`)
+- Answer: <link> - <title>
+- Review: <link> - <title>
+- Resolve threads: <link> - <title>
 
 **Waiting on a fixer**
 - <link> - <title>, and the skill that takes it
@@ -85,18 +81,16 @@ What each kind means, and where it goes:
 | `claimed` | drupal.org | An issue still assigned to you. If no run is working on it, one stopped early: `loachbot-gitlab-issue` resumes it. | Fixer |
 | `open` | drupal.org | Your merge request, waiting on a maintainer. | Somebody else |
 
-An `answer` item you have already replied to still shows as `answer`: only a fixer run
-un-parks it. Do not open each one to check - say once, under the group, that answered
-ones resume on the next run.
+An `answer` item you have already replied to still shows as `answer` until a fixer run
+un-parks it: say so once under the group; do not open each one to check.
 
-End with the single most useful next command, such as "Run LoachBot Issues" when the
-only things left are `queued`. Offer it; do not run it.
+End by offering the single most useful next command, such as "Run LoachBot Issues" when
+only `queued` items are left.
 
 ## Rules
 
-- **Read-only.** No comment, label, title, assignment, reaction or push - not even to
-  un-park an item the user has clearly answered. That is the fixer's write.
-- **Do not start another skill.** Name the one that takes each item and stop.
-- **Do not open items one by one.** The two scripts are the whole budget; a status that
-  costs a hundred API calls is one nobody runs.
+- **Read-only.** No comment, label, title, assignment, reaction or push, not even to
+  un-park an item the user has clearly answered.
+- **Do not start another skill**, and do not open items one by one: the two scripts are
+  the whole budget.
 - **Never report a service you could not read as empty.**

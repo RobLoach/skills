@@ -8,13 +8,9 @@
 # Requests you authored and are assigned - the same sets the fixers pick from - account-
 # wide or in <owner>/<repo>. Read-only.
 #
-# Prints one line per item, `<kind>\t<owner>/<repo>#<number>\t<url>\t<title>`, where
-# <kind> is:
-#   answer   parked with " (Needs Info)": a question is waiting on you. One you have
-#            already answered still shows here until the next fixer run un-parks it.
-#   review   a Pull Request marked ready: yours to review, send back to Draft, or merge.
-#   draft    a draft Pull Request: the PR Fixer takes it once it has feedback from you.
-#   queued   an assigned issue the Issue Fixer has not taken yet.
+# Prints one line per item, `<kind>\t<owner>/<repo>#<number>\t<url>\t<title>`. <kind> is
+# answer (parked with " (Needs Info)"), review (a ready Pull Request), draft, or queued
+# (an assigned issue); SKILL.md says what each asks of the user.
 #
 # Exit codes:
 #   0  Items printed.

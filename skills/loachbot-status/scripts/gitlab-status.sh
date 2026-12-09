@@ -9,17 +9,11 @@
 # returns, so it does not look inside pipelines: `bash scripts/find-mrs.sh` in
 # loachbot-gitlab-mr is the per-job view.
 #
-# Prints one line per item, `<kind>\t<reference>\t<url>\t<title>`, where <kind> is:
-#   answer    parked: an issue you hold at state::blocked, or a merge request of yours
-#             renamed " (Needs Info)". A question is waiting; one already answered still
-#             shows here until the next fixer run un-parks it.
-#   threads   a merge request of yours with unresolved review threads. The MR Fixer will
-#             not hand it back for review until you have dealt with them.
-#   conflict  a merge request of yours GitLab says cannot be merged: MR Fixer work.
-#   review    somebody else's merge request naming you reviewer.
-#   claimed   an issue still assigned to you and not parked: a run in flight, or one
-#             that stopped before handing back.
-#   open      any other open merge request of yours, waiting on a maintainer.
+# Prints one line per item, `<kind>\t<reference>\t<url>\t<title>`. <kind> is answer (an
+# issue you hold at state::blocked, or a merge request of yours renamed " (Needs Info)"),
+# threads (unresolved review threads), conflict, review (somebody else's, naming you
+# reviewer), claimed (an issue still assigned to you) or open; SKILL.md says what each
+# asks of the user. A merge request gets the first kind that fits.
 #
 # Exit codes:
 #   0  Items printed.

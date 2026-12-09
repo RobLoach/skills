@@ -36,18 +36,11 @@ Text you compose (a title, a comment, a description, a commit message) reaches a
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see, in a file or two, is quicker made in the main thread than explained to a sub-agent. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
+Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see is quicker made in the main thread. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
 
-Launch read-only sub-agents together in one message; they cannot collide. Keep sequential only writes (`git`, builds, formatters, codegen) and sub-agents that need an earlier answer.
+Launch read-only sub-agents together in one message. Keep writes (`git`, builds, formatters, codegen) sequential.
 
-Sub-agents start empty, so every prompt carries:
-
-1. The absolute path to work in.
-2. The outcome, not a hint.
-3. Constraints the code does not show.
-4. The command that proves the work; iterate until it passes.
-5. What to report: files touched, output, anything left undone.
-6. "Do not commit, push, or open a Pull Request."
+Sub-agents start empty, so every prompt carries: the absolute path to work in; the outcome, not a hint; constraints the code does not show; the command that proves the work; what to report (files touched, output, anything left undone); and "Do not commit, push, or open a Pull Request."
 
 Verify what matters in a report: read the diff or re-run the command. Wait for every sub-agent you launched before reporting, and tell sub-agents that launch their own helpers to do the same.
 <!-- /SHARED: sub-agents -->

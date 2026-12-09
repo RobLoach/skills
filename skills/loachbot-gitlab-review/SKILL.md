@@ -35,27 +35,26 @@ Text you compose (a title, a comment, a description, a commit message) reaches a
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see, in a file or two, is quicker made in the main thread than explained to a sub-agent. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
+Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see is quicker made in the main thread. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
 
-Launch read-only sub-agents together in one message; they cannot collide. Keep sequential only writes (`git`, builds, formatters, codegen) and sub-agents that need an earlier answer.
+Launch read-only sub-agents together in one message. Keep writes (`git`, builds, formatters, codegen) sequential.
 
-Sub-agents start empty, so every prompt carries:
-
-1. The absolute path to work in.
-2. The outcome, not a hint.
-3. Constraints the code does not show.
-4. The command that proves the work; iterate until it passes.
-5. What to report: files touched, output, anything left undone.
-6. "Do not commit, push, or open a Pull Request."
+Sub-agents start empty, so every prompt carries: the absolute path to work in; the outcome, not a hint; constraints the code does not show; the command that proves the work; what to report (files touched, output, anything left undone); and "Do not commit, push, or open a Pull Request."
 
 Verify what matters in a report: read the diff or re-run the command. Wait for every sub-agent you launched before reporting, and tell sub-agents that launch their own helpers to do the same.
 <!-- /SHARED: sub-agents -->
 
-<!-- SHARED: repeated-runs-pointer -->
+<!-- SHARED: repeated-runs -->
 ## Repeated runs
 
-For more than one run ("five times", "until there aren't any left", "a sub-agent for each"), read [references/repeated-runs.md](references/repeated-runs.md) before the first.
-<!-- /SHARED: repeated-runs-pointer -->
+When the user asks for several runs ("five times", "until there aren't any left", "a sub-agent for each"):
+
+1. Run them one at a time: search results lag, so overlapping runs pick the same item.
+2. Keep a list of every item a run ended on, whatever the outcome, and hand it to the next run's pick as items to pass over; a run that stops without parking leaves its item looking untouched.
+3. With sub-agents, launch each run's only after the previous one has reported. Its prompt carries the skill name and arguments, "Follow the skill from Step 1", that list, and "Wait for your own sub-agents to finish before reporting".
+4. Stop early on "Nothing to do".
+5. Finish with one table (run, item, the run's closing line, link, what is waiting on the user), then the passed-over items that wait on the user, once each, and how many runs completed out of how many asked.
+<!-- /SHARED: repeated-runs -->
 
 <!-- SHARED: drupal-gotchas -->
 ## How drupal.org differs
