@@ -93,6 +93,7 @@ api() { glab api --hostname "$HOST" "$@"; }
 
 out_of_time() { [ "$SECONDS" -ge "$TIMEOUT_SECONDS" ]; }
 
+# SHARED-BLOCK: pipeline-jobs
 # A pipeline's jobs plus those of the pipelines its bridges trigger, as one array of
 # {id, name, status, allow_failure, project_id}. A bridge without `strategy: depend`
 # stays green whatever its child does, so only the child's own jobs say red. Child jobs
@@ -119,6 +120,7 @@ pipeline_jobs() {
         jq -r '.[] | select(.down) | "\(.name)\t\(.down.project_id)\t\(.down.id)"')
     printf '%s' "$ALL"
 }
+# /SHARED-BLOCK: pipeline-jobs
 
 # Is the attached pipeline the one for [head-sha], directly or as a merged-results
 # parent? A failed read is just "not yet".

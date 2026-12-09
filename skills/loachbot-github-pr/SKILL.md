@@ -1,6 +1,6 @@
 ---
 name: loachbot-github-pr
-description: Address your own review comments on a GitHub Pull Request - picks the most recently updated open draft PR authored by and assigned to you, makes the requested changes, gets CI green, then marks it ready for review. Use when the user wants to address feedback on their draft pull requests, or asks to "run LoachBot Pull Requests", including repeated runs like "until there aren't any left".
+description: Address your own review comments on a GitHub Pull Request - picks the most recently updated open draft PR authored by and assigned to you that has feedback waiting, makes the requested changes, gets CI green, then marks it ready for review. Use when the user wants to address feedback on their draft pull requests, or asks to "run LoachBot Pull Requests", including repeated runs like "until there aren't any left".
 metadata:
     author: RobLoach
     homepage: https://github.com/RobLoach/skills/blob/main/skills/loachbot-github-pr/SKILL.md
@@ -23,13 +23,17 @@ The `bash` blocks below are templates: substitute `<owner>`, `<repo>` and `<numb
 
 Each block runs in a fresh shell: variables and `cd` from an earlier block are gone, and a sub-agent may not keep the working directory either. So a step that sets something up prints it, and later blocks name it as a `<placeholder>` (`<worktree-path>`, `<pr-number>`) to replace with the literal value printed, never a shell variable.
 
+`<tmp>` is a per-run `mktemp -d` directory; runs may overlap, so never use a fixed `/tmp` path.
+
+Text you compose (a title, a comment, a description, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never typed inside double quotes: the shell runs anything in backticks or `$(…)` there, and Markdown is full of backticks. Text that already exists, such as a title, is read into a variable, not retyped.
+
 Longer sequences live in `scripts/` beside this `SKILL.md`, run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes.
 <!-- /SHARED: conventions -->
 
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate by default. The main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user; sub-agents read, search, edit, and run builds, tests and linters.
+Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see, in a file or two, is quicker made in the main thread than explained to a sub-agent. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
 
 Launch read-only sub-agents together in one message; they cannot collide. Keep sequential only writes (`git`, builds, formatters, codegen) and sub-agents that need an earlier answer.
 
@@ -45,16 +49,27 @@ Sub-agents start empty, so every prompt carries:
 Verify what matters in a report: read the diff or re-run the command. Wait for every sub-agent you launched before reporting, and tell sub-agents that launch their own helpers to do the same.
 <!-- /SHARED: sub-agents -->
 
-<!-- SHARED: repeated-runs -->
+<!-- SHARED: repeated-runs-pointer -->
 ## Repeated runs
 
-When the user asks for several runs ("five times", "until there aren't any left", "a sub-agent for each"):
+For more than one run ("five times", "until there aren't any left", "a sub-agent for each"), read [references/repeated-runs.md](references/repeated-runs.md) before the first.
+<!-- /SHARED: repeated-runs-pointer -->
 
-1. Run them one at a time, never overlapping: search results lag, so overlapping runs pick the same item.
-2. With sub-agents, give each run its own, launched only after the previous one has reported. Its prompt carries the skill name and arguments, "Follow the skill from Step 1", the items earlier runs already handled or parked (to skip), and "Wait for your own sub-agents to finish before reporting".
-3. Stop early on "Nothing to do".
-4. Finish with one table: run, item, outcome (done, parked, nothing to do), link, and what is waiting on the user. Then say how many runs completed out of how many asked.
-<!-- /SHARED: repeated-runs -->
+<!-- SHARED: closing-lines -->
+## How a run ends
+
+Every run ends on exactly one of these lines, so the outcome is unmistakable in a transcript and in a repeated-runs table:
+
+> Done: \<link\>
+>
+> Parked: \<link\> — \<the question asked\>
+>
+> Stopped: \<link\> — \<why, and what picks it up again\>
+>
+> Nothing to do
+
+Under a Parked or Stopped line, say where the work stands: what is pushed, what is not, and the one thing the user can do to move it. Under any of the four, list what the pick passed over that is waiting on the user (a parked item with no answer yet, one to check by hand), each with its link. A parking question is posted as the user, so nothing notifies them of it; this list is the only place they hear.
+<!-- /SHARED: closing-lines -->
 
 <!-- SHARED: parking -->
 ## Parking
@@ -62,60 +77,70 @@ When the user asks for several runs ("five times", "until there aren't any left"
 To park an item, post one short question naming what you need, then append ` (Needs Info)` to its title, and stop without un-assigning or marking it ready. Comment first, rename second: `check-parked.sh` treats anything after the rename as the reply, so renaming first would let your own question un-park it in a loop. End the question with the `<!-- loachbot:parked -->` marker, which GitHub hides: the bot posts as you, and the marker is how your own question is told apart from your instructions on a later run. Issues and Pull Requests share these endpoints:
 
 ```bash
-gh api -X POST "repos/<owner>/<repo>/issues/<number>/comments" -f body="<one short question> <!-- loachbot:parked -->"
-gh api -X PATCH "repos/<owner>/<repo>/issues/<number>" -f title="<original title> (Needs Info)"
+cat > <tmp>/question.md <<'EOF'
+<one short question>
+
+<!-- loachbot:parked -->
+EOF
+gh api -X POST "repos/<owner>/<repo>/issues/<number>/comments" -F body=@<tmp>/question.md --jq '.html_url'
+# The title is read, not retyped: one with backticks in it would run as a command.
+TITLE=$(gh api "repos/<owner>/<repo>/issues/<number>" --jq '.title') || exit 1
+gh api -X PATCH "repos/<owner>/<repo>/issues/<number>" -f title="${TITLE% (Needs Info)} (Needs Info)" --jq '.title'
 ```
 
-Once `check-parked.sh` reports an answer, strip the suffix before working on the item:
+When the pick reports `parked=true`, the item was parked and has since been answered. Strip the suffix before working on it:
 
 ```bash
-gh api -X PATCH "repos/<owner>/<repo>/issues/<number>" -f title="<title without ' (Needs Info)'>"
+TITLE=$(gh api "repos/<owner>/<repo>/issues/<number>" --jq '.title') || exit 1
+gh api -X PATCH "repos/<owner>/<repo>/issues/<number>" -f title="${TITLE% (Needs Info)}" --jq '.title'
 ```
 <!-- /SHARED: parking -->
 
 ## Workflow
 
-### 1. Find a Pull Request
+### 1. Pick a Pull Request
 
 <!-- SHARED: search-scoping -->
-The search spans every repository unless scoped, in this order:
+The pick spans every repository unless scoped, in this order:
 
-1. A repo named in the prompt or arguments (URL or `owner/repo`): add `--repo <owner>/<repo>`.
-2. Else, if the user said "on this project" inside a git repo, add `--repo` for its `origin`: `gh repo view --json nameWithOwner --jq '.nameWithOwner'`.
-3. Else search account-wide, as below.
+1. A repo named in the prompt or arguments (URL or `owner/repo`): pass `<owner>/<repo>`.
+2. Else, if the user said "on this project" inside a git repo, pass its `origin`: `gh repo view --json nameWithOwner --jq '.nameWithOwner'`.
+3. Else pass no repo, and it searches account-wide.
+
+Each trailing `<owner>/<repo>#<number>` names an item to pass over: one this session already ended a run on.
 <!-- /SHARED: search-scoping -->
 
 ```bash
-# Open draft PRs I authored and am assigned, newest activity first.
-gh search prs --draft --author=@me --assignee=@me --state=open --sort=updated --limit=30 \
-    --json number,title,url,repository \
-    --jq '.[] | {number, title, url, repo: .repository.nameWithOwner}'
+bash <this skill's directory>/scripts/pick-pr.sh [<owner>/<repo>] [<owner>/<repo>#<number>...]
 ```
 
-If none are found, report "Nothing to do" and stop.
+It takes your open drafts most recently updated first, and passes over any with no feedback of yours left to address: those are drafts for another reason, such as work in progress, and are not this skill's to mark ready. Every `skipped` line on stderr says why a PR was passed over; keep them for the closing report.
 
-Going most-recently-updated first, a PR is actionable unless its title ends with ` (Needs Info)`, meaning an earlier run [parked](#parking) it. For those, check for answers:
-
-```bash
-bash <this skill's directory>/scripts/check-parked.sh <owner> <repo> <number> pr
-```
-
-- **0** → answered; the PR is actionable. The printed replies, yours only, are clarification for Steps 3-4.
-- **6** → no answer from you yet (other users' comments do not count). Skip the PR.
-- **5** → the PR or the logged-in user could not be read, or the suffix was added by hand. Skip it and tell the user.
-
-Pick the first actionable PR; if none, report "Nothing to do" and stop. Search results lag, so confirm it is still an open draft:
-
-```bash
-gh pr view <number> --repo <owner>/<repo> --json state,isDraft
-```
-
-Proceed only if `state` is `OPEN` and `isDraft` is `true`; otherwise try the next candidate. If it was parked, strip the suffix ([Parking](#parking)).
+- **0** → picked: `repo=`, `number=`, `url=` and `title=`. With `parked=true` the `replies:` below them, yours only, are clarification for Steps 2 and 4; strip the suffix ([Parking](#parking)).
+- **6** → nothing to pick. End on "Nothing to do", with the `skipped` lines that wait on the user.
+- **5** → the search could not be read (stderr has `gh`'s message). Report it and stop.
 
 Report the URL immediately:
 > Working on: https://github.com/<owner>/<repo>/pull/<number>
 
-### 2. Check out the pull request in a dedicated worktree
+### 2. Understand the Pull Request
+
+Read the PR and your own feedback on it in one call, before any clone:
+
+```bash
+bash <this skill's directory>/scripts/fetch-feedback.sh <owner> <repo> <number>
+```
+
+- **0** → one JSON line per `kind`: `pr` (`title`, `body`, `head`), `review` (`on_head: true` when no push has followed it), `comment` and `inline`, the comments with the numeric `id` Step 4 reacts to. [Parking](#parking) questions are already left out.
+- **5** → a read failed (stderr names it). Report it and stop; a partial list would hide work.
+
+Review summaries take no reactions; treat them as context. Address comments with `handled: false` (not yet 🚀'd). Handled comments stay binding: if one said a change is not needed, do not reintroduce it. For a resumed `(Needs Info)` PR, apply Step 1's replies to the comments they answer.
+
+If there is nothing to address after all (no un-🚀'd comment, and no review summary with `on_head: true`), somebody reacted since the pick. Do **not** mark it ready: say why it was skipped, and return to Step 1 with this PR added to the ones to pass over.
+
+What the comments refer to in the code is read in Step 4, once Step 3 has made a worktree.
+
+### 3. Check out the Pull Request in a dedicated worktree
 
 Find where the PR's head can be pushed. Not from the checkout's tracking config: for a fork PR without maintainer edits, `gh pr checkout` tracks `refs/pull/<number>/head`, which cannot be pushed to.
 
@@ -148,35 +173,21 @@ On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path
 - Any other non-zero → stderr names the failing command. Report it and stop; do not force through.
 <!-- /SHARED: github-worktree-exit-9 -->
 
-### 3. Understand the Pull Request
-
-Read the PR and your own feedback on it in one call:
-
-```bash
-bash <this skill's directory>/scripts/fetch-feedback.sh <owner> <repo> <number>
-```
-
-- **0** → one JSON line per `kind`: `pr` (`title`, `body`, `head`), `review` (`on_head: true` when no push has followed it), `comment` and `inline`, the comments with the numeric `id` Step 4 reacts to. [Parking](#parking) questions are already left out.
-- **5** → a read failed (stderr names it). Report it and stop; a partial list would hide work.
-
-Review summaries take no reactions; treat them as context. Address comments with `handled: false` (not yet 🚀'd). Handled comments stay binding: if one said a change is not needed, do not reintroduce it. For a resumed `(Needs Info)` PR, apply Step 1's answers to the comments they reply to.
-
-Investigate what comments refer to via [Sub-agents](#sub-agents).
-
-If there is nothing to address (no un-🚀'd comment, and no review summary with `on_head: true`), the PR is a draft for another reason. Do **not** mark it ready. Run Step 6's cleanup without `gh pr ready`, tell the user why it was skipped, and return to Step 1, skipping this PR and every other one already examined this run; it is still an open draft, so the search finds it again.
-
 ### 4. Do the work
 
-Address every comment from Step 3. Delegate per [Sub-agents](#sub-agents), passing `<worktree-path>` and the proving command; independent comments run concurrently.
+Address every comment from Step 2, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the proving command; independent comments can run side by side. Keep a note per comment of how it ended (the commit that handled it, why no change was needed, or why it is left for the user): Step 7 reports it.
 
-Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Commit and push to the PR head from Step 2:
+Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Commit and push to the PR head from Step 3:
 
 ```bash
+cat > <tmp>/commit-message.txt <<'EOF'
+<one-line message>
+EOF
 cd <worktree-path> || exit 1
 git add <paths>
 # Skip the empty commit when no code changed.
 if ! git diff --cached --quiet; then
-    git commit -m "<one-line message>"
+    git commit -F <tmp>/commit-message.txt
     # Anything but a branch (a pull ref, a tag) is not the PR's head.
     case "<push-ref>" in
         refs/heads/*) git push "<push-url>" "HEAD:<push-ref>" ;;
@@ -189,7 +200,7 @@ A comment asking to fix conflicts means rebase, never merge: note the PR head fi
 
 A comment asking for a change in another repository (e.g. an upstream library) gets its own PR there. Work in a new worktree off that repo's base clone `<other-owner>/<other-repo>` under the projects directory (cloned if missing); never in a local clone with uncommitted work. Open the PR, link it in a reply to the comment ending with the hidden `<!-- loachbot:reply -->` marker (the reply is posted as you, so without it a later run reads it as new feedback), react 🚀 and remove that worktree; do not wait on its CI.
 
-React 🚀 to each comment only once handled: the change was pushed, or you verified none is needed. Step 3 relies on this marker, so never react earlier:
+React 🚀 to each comment only once handled: the change was pushed, or you verified none is needed. Step 1's pick and Step 2 both rely on this marker, so never react earlier:
 
 ```bash
 # Regular PR comment:
@@ -201,9 +212,9 @@ gh api "repos/<owner>/<repo>/pulls/comments/<comment_id>/reactions" \
     --method POST --field content="rocket"
 ```
 
-Leave comments needing human judgment or a design decision unreacted and move on. If **all** need it, [park](#parking) the PR and report to the user.
+Leave comments needing human judgment or a design decision unreacted and move on. If **all** need it, [park](#parking) the PR.
 
-If the work deviates from the PR title or body, update them to match.
+If the work deviates from the PR title or body, update them to match, from files: `gh pr edit <number> --repo <owner>/<repo> --title "$(cat <tmp>/pr-title.txt)" --body-file <tmp>/pr-body.md`.
 
 ### 5. Verify CI before marking ready
 
@@ -213,12 +224,12 @@ bash <this skill's directory>/scripts/wait-for-checks.sh <owner> <repo> <number>
 ```
 
 <!-- SHARED: github-wait-for-checks -->
-Run it with a 600000 ms tool timeout: it ends within `LOACHBOT_CHECKS_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code.
+Run it with a 10-minute tool timeout (600000 ms): it ends within `LOACHBOT_CHECKS_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code.
 
-- **0** → passed, or no CI. Continue.
-- **8** → still pending, or status unreadable (stderr says which), when the call ended. Run it again; after three runs, report the pending checks and the PR URL, then stop without un-assigning or marking ready; a later run picks it up.
+- **0** → passed, or no CI. Read its stderr for the closing report: `no checks registered` means nothing verified this change, and `soft-failed steps` lists steps that failed under `continue-on-error` while their check stayed green. Fix a soft-failed step only if this change caused it. Continue.
+- **8** → still pending, or status unreadable (stderr says which), when the call ended. Run it again; after three runs, end the run as Stopped with the pending checks and the PR URL, without un-assigning or marking ready; a later run picks it up.
 - **1** → a check failed. Get the run id from `gh pr checks <pr-number> --repo <owner>/<repo> --json name,state,link`, read `gh run view <run-id> --repo <owner>/<repo> --log-failed`, fix and push as above. At most two attempts, never un-assigning or marking ready while red; if still red or it needs human judgment, [park](#parking) it, naming the failing checks.
-- **7** → nothing failed, but a check was cancelled or is waiting on approval (action required); there is no log to fix. Once per run, re-run each such run (id from the same `link`) with `gh run rerun <run-id> --repo <owner>/<repo>` and wait again. If it returns 7 again, report the checks and the PR URL, then stop without un-assigning or marking ready.
+- **7** → nothing failed, but a check was cancelled or is waiting on approval (action required); there is no log to fix. Once per run, re-run each such run (id from the same `link`) with `gh run rerun <run-id> --repo <owner>/<repo>` and wait again. If it returns 7 again, end the run as Stopped with the checks and the PR URL, without un-assigning or marking ready.
 <!-- /SHARED: github-wait-for-checks -->
 
 ### 6. Mark the Pull Request as ready
@@ -230,10 +241,26 @@ git -C "$BASE" worktree remove <worktree-path> --force
 git -C "$BASE" branch -D "<local-branch>"
 ```
 
-Then report:
-> Done: https://github.com/<owner>/<repo>/pull/<number>
+A run that ends Parked or Stopped leaves the PR a draft, and removes its worktree with the last three lines.
 
-List the `html_url` of any comment left unreacted (Step 4) under the Done line; the PR has left the draft pool, so this is the only place they surface.
+### 7. Report
+
+End per [How a run ends](#how-a-run-ends). A finished run accounts for every comment, since the PR has left the draft pool and this is the only place an unhandled one surfaces:
+
+> Done: https://github.com/<owner>/<repo>/pull/<number>
+>
+> - \<comment `html_url`\>: handled in \<short sha\>
+> - \<comment `html_url`\>: no change needed, \<why\>
+> - \<comment `html_url`\>: left for you, \<why\>
+>
+> CI: \<passed | no checks registered, so nothing verified this | passed, with soft-failed steps: …\>
+>
+> **Over to you:**
+> - [ ] Review and merge; for more changes, comment and set it back to Draft
+> - \<one line per comment left for you\>
+> - \<one line per item the pick passed over that is waiting on you\>
+
+List only what is outstanding; only the first item appears every run.
 
 ## Rules
 
@@ -241,6 +268,9 @@ List the `html_url` of any comment left unreacted (Step 4) under the Done line; 
 - Never post comments except the single [parking](#parking) question and a reply linking a PR opened in another repository (Step 4); otherwise only react, rename, and update the PR title or body to match the work (Step 4).
 - Run all git operations for a PR inside its worktree; never `git checkout`, `gh pr checkout` or commit in the base clone, which stays on the default branch.
 - Push only to the PR's head, `<push-ref>` under `refs/heads/`; force only after a rebase, leased against the head you noted.
+<!-- SHARED: worktree-cleanup -->
+- Remove the worktree when the run ends, however it ends, after stopping anything the run started for testing (a DDEV project, a container). The one exception is a worktree holding commits that were never pushed: leave it, and tell the user where it is.
+<!-- /SHARED: worktree-cleanup -->
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.
 <!-- /SHARED: one-run-per-clone -->

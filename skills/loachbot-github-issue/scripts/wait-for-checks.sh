@@ -16,8 +16,14 @@
 # LOACHBOT_CHECKS_EMPTY_PROBES empty rollups. Likewise a fast workflow can go green
 # before a slower one (or an app check, or a workflow_run) registers, so a pass counts
 # only when two consecutive polls are all-passing over the same number of checks; a
-# failure needs no second look. Polls with `sleep` rather than GNU `timeout`, absent on
+# failure needs no second look. That second poll is skipped when it has in effect
+# already happened: every check started and finished at least one interval ago, so
+# anything slower has had its chance to register. A rerun, or a wait with no push before
+# it, then answers at once. Polls with `sleep` rather than GNU `timeout`, absent on
 # macOS.
+#
+# Without head-sha the wait opens with LOACHBOT_CHECKS_SETTLE seconds (default 30), for a
+# push to register; with it, the head comparison is the guard and nothing is slept.
 #
 # A `continue-on-error: true` step fails without failing its job. Unlike drupal.org's
 # template-imposed `allow_failure` it is hand-written, usually meaning "known noisy", so
@@ -66,6 +72,7 @@ ATTEMPTS=${LOACHBOT_CHECKS_ATTEMPTS:-30}
 INTERVAL=${LOACHBOT_CHECKS_INTERVAL:-60}
 EMPTY_PROBES=${LOACHBOT_CHECKS_EMPTY_PROBES:-3}
 CEILING=${LOACHBOT_CHECKS_CEILING:-540}
+SETTLE=${LOACHBOT_CHECKS_SETTLE:-30}
 
 # A non-number would surface mid-wait as a `[` error read as "pending"; 0 skips polling.
 for KNOB in "LOACHBOT_CHECKS_ATTEMPTS=$ATTEMPTS" "LOACHBOT_CHECKS_EMPTY_PROBES=$EMPTY_PROBES" \
@@ -74,9 +81,11 @@ for KNOB in "LOACHBOT_CHECKS_ATTEMPTS=$ATTEMPTS" "LOACHBOT_CHECKS_EMPTY_PROBES=$
         '' | *[!0-9]* | 0 | 0*) echo "${KNOB%%=*} must be an integer >= 1" >&2; exit 64 ;;
     esac
 done
-case "$INTERVAL" in
-    '' | *[!0-9]*) echo "LOACHBOT_CHECKS_INTERVAL must be an integer >= 0" >&2; exit 64 ;;
-esac
+for KNOB in "LOACHBOT_CHECKS_INTERVAL=$INTERVAL" "LOACHBOT_CHECKS_SETTLE=$SETTLE"; do
+    case "${KNOB#*=}" in
+        '' | *[!0-9]* | 0?*) echo "${KNOB%%=*} must be an integer >= 0" >&2; exit 64 ;;
+    esac
+done
 
 # Per-run, so overlapping runs never read each other's stderr.
 ERR=$(mktemp)
@@ -85,7 +94,18 @@ trap 'rm -f "$ERR"' EXIT
 # Would sleeping $1 more seconds still end before the ceiling?
 fits() { [ $((SECONDS + $1)) -lt "$CEILING" ]; }
 
-! fits 30 || sleep 30
+if [ -z "$EXPECTED" ] && fits "$SETTLE"; then
+    sleep "$SETTLE"
+fi
+
+# Seconds since the newest check started or finished, or nothing when that cannot be
+# told. A commit status has no completion time, only the moment it was posted, which
+# gh reports as startedAt; an unparsable date counts as now.
+settled_for() {
+    gh pr checks "$NUMBER" --repo "$OWNER/$REPO" --json startedAt,completedAt \
+        --jq '[.[] | .startedAt, .completedAt | select(. != null and . != "")
+               | (try fromdateiso8601 catch now)] | (now - max | floor)' 2>/dev/null
+}
 
 STATUS=8
 EMPTY=0
@@ -131,6 +151,17 @@ while [ "$ATTEMPT" -lt "$ATTEMPTS" ]; do
             "  ") ;; # No checks yet; fall through to the empty-probe count.
             *)
                 [ "$PREV_PASSED" != "$COUNT" ] || { STATUS=0; break; }
+                AGE=$(settled_for) || AGE=
+                case "$AGE" in
+                    '' | *[!0-9]*) ;;
+                    *)
+                        if [ "$AGE" -ge "$INTERVAL" ]; then
+                            echo "all $COUNT checks passed and nothing has changed for ${AGE}s" >&2
+                            STATUS=0
+                            break
+                        fi
+                        ;;
+                esac
                 PASSED=$COUNT
                 continue ;;
         esac

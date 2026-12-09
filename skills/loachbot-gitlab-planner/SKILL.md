@@ -29,12 +29,14 @@ Scripts live in `scripts/` beside this file, run as `bash <this skill's director
 `<tmp>` is a per-run `mktemp -d` directory; runs may overlap, so never use a fixed `/tmp` path.
 
 Each block runs in a fresh shell, and a sub-agent may start in another directory, so no variable or `cd` carries from one block to the next. A block whose result is needed later prints it (`WT=…`, `MR_IID=…`); later blocks take that printed literal as a placeholder, as in `git -C <worktree-path> …`.
+
+Text you compose (a title, a comment, a description, a commit message) reaches a command through a file or a quoted heredoc (`<<'EOF'`), never typed inside double quotes: the shell runs anything in backticks or `$(…)` there, and Markdown is full of backticks. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: gitlab-conventions -->
 
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate by default. The main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user; sub-agents read, search, edit, and run builds, tests and linters.
+Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see, in a file or two, is quicker made in the main thread than explained to a sub-agent. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
 
 Launch read-only sub-agents together in one message; they cannot collide. Keep sequential only writes (`git`, builds, formatters, codegen) and sub-agents that need an earlier answer.
 
@@ -89,10 +91,8 @@ echo "setup-plan-worktree.sh exit $RC WT=$WT"
 
 On **0**, the printed `WT=` is the `<worktree-path>` the reads below work in. Act on the printed exit code:
 
-- **6** → the project could not be read. Check the machine name and namespace (a sandbox needs `LOACHBOT_GITLAB_NAMESPACE=sandbox`), then report it and stop.
+- **5** → the project could not be read. Check the machine name and namespace (a sandbox needs `LOACHBOT_GITLAB_NAMESPACE=sandbox`), then report it and stop.
 - Any other non-zero → report the failing git command from stderr and stop.
-
-When the run ends, `git -C <worktree-path> worktree remove --force <worktree-path>` (git runs it from the base clone).
 
 ### 3. Read the queue, the releases and the labels
 
@@ -106,7 +106,7 @@ jq -r '"\(.path) default=\(.default_branch) queue=\(.issue_queue) open=\(.open_i
 
 Act on its exit code:
 
-- **6** → the project could not be read on the API host. Report it and stop.
+- **5** → the project could not be read on the API host. Report it and stop.
 
 Then branch on `issue_queue`:
 
@@ -158,17 +158,29 @@ glab api --hostname "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}" \
     jq -r '.[] | "#\(.iid) [\(.state)] \(.title)"'
 ```
 
-Drop any candidate an existing item, open or closed as fixed, or an open merge request already covers, by root cause or goal rather than title; when in doubt, drop it.
+Drop any candidate an existing item, open or closed as fixed, or an open merge request already covers, by root cause or goal rather than title; when in doubt, drop it. Note each one dropped and the item that covers it: Step 7 shows them.
 
 ### 7. Present the plan and file what is approved
 
-Present the plan as an ordered list, highest return on investment first, each with its title, branch, category, priority, effort, impact and a one-line summary, and ask which issues to file. Do **not** file anything without explicit approval.
+Present the plan as a numbered list, highest return on investment first, one entry per item:
 
-Make each approved issue self-contained: carry Step 4's grounding (paths, line references, commits, links), Step 5's reason, and dependencies on issues filed earlier in this run by number (`Blocked by #3615838`). Include facts from memory or notes only if fit for a public queue: no client or personal details, credentials or internal URLs.
+```
+<n>. <Title>  [<branch> · <category> · <priority> · effort <S/M/L> · impact <L/M/H>]
+    <one line: what is wrong or missing, and where>
+    <one line: why now, against the goals in Step 5>
+    <"Blocked by <n>", when it depends on another item>
+```
 
-Write the body to a file (the shell mangles markdown backticks and newlines), using drupal.org's issue summary headings. It ends with `AI-Generated: Yes`: drupal.org's [AI policy](https://www.drupal.org/docs/develop/issues/issue-procedures-and-etiquette/policy-on-the-use-of-ai-when-contributing-to-drupal) requires disclosure.
+After it, list **Already covered**: each candidate dropped in Step 6 with the issue or merge request that covers it, so the user sees the idea was considered and where it lives. Then ask which issues to file. Do **not** file anything without explicit approval.
+
+Make each approved issue self-contained: carry Step 4's grounding (paths, line references, commits, links), Step 5's reason, and each dependency on an issue filed earlier in this run on a line of its own, as `Blocked by #3615838`. `loachbot-gitlab-issue` reads that line and leaves the issue alone until the other is closed. Include facts from memory or notes only if fit for a public queue: no client or personal details, credentials or internal URLs.
+
+Write the title and the body to files, the body using drupal.org's issue summary headings and ending with `AI-Generated: Yes`:
 
 ```bash
+cat > <tmp>/planned-title.txt <<'EOF'
+<title>
+EOF
 cat > <tmp>/planned-issue.md <<'EOF'
 ### Problem/Motivation
 
@@ -198,17 +210,17 @@ glab api --hostname "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}" "projects/<nam
 
 It must print the project the user approved the plan for; anything else, or nothing, means the wrong host, namespace or name: stop and file nothing.
 
-File in plan order, so later issues can reference earlier ones by number:
+File in plan order, so later issues can reference earlier ones by number and so they are worked in that order: `loachbot-gitlab-issue` takes untouched issues oldest first.
 
 ```bash
 glab api --hostname "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}" -X POST "projects/<namespace>%2F<project>/issues" \
-    -f "title=<title>" \
+    -f "title=$(cat <tmp>/planned-title.txt)" \
     -f "labels=<comma-separated labels>" \
     -F "description=@<tmp>/planned-issue.md" |
     jq -r '"\(.web_url) iid=\(.iid) labels=\(.labels | join(","))"'
 ```
 
-GitLab silently drops labels a non-member may not set, so check the `labels=` it echoes. Apply any missing ones through drupalbot, one verbatim `/do:` line each:
+GitLab silently drops labels a non-member may not set, so check the `labels=` it echoes. Apply any missing ones through drupalbot, one verbatim `/do:` line each. Post these notes once every issue is filed, in **reverse** plan order: a note makes an issue "commented on", which `loachbot-gitlab-issue` takes most recently updated first, so the plan's first item has to be noted last.
 
 ```bash
 glab issue note <new-iid> -R "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}/<namespace>/<project>" -m "$(cat <<'EOF'
@@ -225,12 +237,23 @@ When Step 3 reported `issue_queue: "drupal.org"`, there is nothing to POST to. H
 
 > `https://www.drupal.org/node/add/project-issue/<project>`
 
-Then report, in plan order, each filed issue's URL or drafted body, and that `loachbot-gitlab-issue` can pick the filed ones up right away: they are yours, unassigned and carry no `state::` label. Maintainers may still triage them (component, version, a `state::` label). Do not list unapproved items as pending.
+### 8. Report and clean up
+
+Remove the plan worktree; git runs it from the base clone:
+
+```bash
+git -C <worktree-path> worktree remove --force <worktree-path>
+```
+
+Report, in plan order, each filed issue's URL or drafted body. Do not list unapproved items as pending. Close with what happens next: `loachbot-gitlab-issue` can pick the filed ones up right away, since they are yours, unassigned and carry no `state::` label; it works them in plan order, a comment on one pulls it to the front, and one marked `Blocked by` waits for its blocker to close. Maintainers may still triage them (component, version, a `state::` label).
 
 ## Rules
 
 - Write nothing to drupal.org except the issues the user explicitly approved, plus a `/do:label` note when filing dropped their labels: no other comments or `/do:` commands, no labels on existing items, no branches, no merge requests, no code edits.
 - Never file into a queue you could not check for duplicates without saying so first.
+<!-- SHARED: ai-disclosure -->
+- End everything you write to drupal.org (an issue, a description, a comment, a review finding) with `AI-Generated: Yes`, on a line of its own above any `/do:` lines: drupal.org's [AI policy](https://www.drupal.org/docs/develop/issues/issue-procedures-and-etiquette/policy-on-the-use-of-ai-when-contributing-to-drupal) covers text as well as code, and names comments. A comment that is only a `/do:` command needs none.
+<!-- /SHARED: ai-disclosure -->
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.
 <!-- /SHARED: one-run-per-clone -->

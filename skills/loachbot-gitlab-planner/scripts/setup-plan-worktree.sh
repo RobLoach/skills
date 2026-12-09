@@ -11,7 +11,7 @@
 #
 # Exit codes:
 #   0  stdout is the worktree path.
-#   6  The project could not be read on the API host.
+#   5  The project could not be read on the API host.
 #   Any other non-zero: the git command named on stderr failed.
 
 set -euo pipefail
@@ -31,7 +31,7 @@ URL=$(printf '%s' "$META" | jq -r '.ssh_url_to_repo // empty')
 DEFAULT=$(printf '%s' "$META" | jq -r '.default_branch // empty')
 if [ -z "$URL" ] || [ -z "$DEFAULT" ]; then
     echo "cannot read $NAMESPACE/$1 on $HOST" >&2
-    exit 6
+    exit 5
 fi
 
 if [ ! -d "$BASE/.git" ]; then

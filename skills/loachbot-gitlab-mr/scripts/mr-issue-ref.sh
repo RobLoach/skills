@@ -14,10 +14,10 @@
 #
 # Exit codes:
 #   0  The issue number is printed.
-#   3  The branch lives in the target project itself, not a fork: there is nowhere to
-#      push it except the canonical repository. Skip it.
 #   5  The merge request or its source project could not be read. Skip it.
 #   6  The source is a fork, but not an issue fork, so there is no issue to check.
+#   7  The branch lives in the target project itself, not a fork: there is nowhere to
+#      push it except the canonical repository. Not this skill's to touch; skip it.
 
 set -euo pipefail
 
@@ -44,7 +44,7 @@ echo "source_project_id=$SOURCE_ID" >&2
 
 if [ "$SOURCE_ID" = "$TARGET_ID" ]; then
     echo "!$IID's branch lives in $NAMESPACE/$PROJECT itself, not a fork" >&2
-    exit 3
+    exit 7
 fi
 
 SOURCE=$(api "projects/$SOURCE_ID" 2>/dev/null) || SOURCE=''

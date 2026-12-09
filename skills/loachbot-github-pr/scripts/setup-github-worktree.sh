@@ -63,6 +63,7 @@ fi
 
 cd "$BASE"
 
+# SHARED-BLOCK: origin-check
 # Everything below fetches, rebases onto and pushes to origin, so a clone of a fork would
 # quietly work against the wrong repository. Matched by owner/repo alone, whatever the
 # scheme (ssh or https), `.git` suffix or case.
@@ -77,6 +78,7 @@ if [ "$(printf '%s' "$FOUND" | tr '[:upper:]' '[:lower:]')" != \
     echo "$BASE has origin ${ORIGIN:-(none)}, not $OWNER/$REPO"
     exit 5
 fi
+# /SHARED-BLOCK: origin-check
 
 git fetch origin --prune
 

@@ -16,7 +16,7 @@ metadata:
 - Paths assume the `project/` namespace; set `LOACHBOT_GITLAB_NAMESPACE=sandbox` for sandboxes. `LOACHBOT_GITLAB_HOST` points the scripts at another GitLab; the commands written out here assume `git.drupalcode.org`.
 <!-- /SHARED: gitlab-prerequisites -->
 - [`drupalorg`](https://github.com/mglaman/drupalorg-cli) on `PATH` for projects whose issues never moved to GitLab, such as Drupal core; reads need no login. Without it, those issues cannot be read.
-- For Step 8 only: SSH access to `git.drupal.org` for pushes, and clones and worktrees in `~/Projects` (created if missing; `LOACHBOT_PROJECTS_DIR` overrides it).
+- For Step 8 only: SSH access to `git.drupal.org` for pushes, git 2.38 or later, and clones and worktrees in `~/Projects` (created if missing; `LOACHBOT_PROJECTS_DIR` overrides it).
 
 <!-- SHARED: gitlab-conventions -->
 ## Conventions
@@ -28,12 +28,14 @@ Scripts live in `scripts/` beside this file, run as `bash <this skill's director
 `<tmp>` is a per-run `mktemp -d` directory; runs may overlap, so never use a fixed `/tmp` path.
 
 Each block runs in a fresh shell, and a sub-agent may start in another directory, so no variable or `cd` carries from one block to the next. A block whose result is needed later prints it (`WT=…`, `MR_IID=…`); later blocks take that printed literal as a placeholder, as in `git -C <worktree-path> …`.
+
+Text you compose (a title, a comment, a description, a commit message) reaches a command through a file or a quoted heredoc (`<<'EOF'`), never typed inside double quotes: the shell runs anything in backticks or `$(…)` there, and Markdown is full of backticks. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: gitlab-conventions -->
 
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate by default. The main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user; sub-agents read, search, edit, and run builds, tests and linters.
+Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see, in a file or two, is quicker made in the main thread than explained to a sub-agent. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
 
 Launch read-only sub-agents together in one message; they cannot collide. Keep sequential only writes (`git`, builds, formatters, codegen) and sub-agents that need an earlier answer.
 
@@ -49,22 +51,17 @@ Sub-agents start empty, so every prompt carries:
 Verify what matters in a report: read the diff or re-run the command. Wait for every sub-agent you launched before reporting, and tell sub-agents that launch their own helpers to do the same.
 <!-- /SHARED: sub-agents -->
 
-<!-- SHARED: repeated-runs -->
+<!-- SHARED: repeated-runs-pointer -->
 ## Repeated runs
 
-When the user asks for several runs ("five times", "until there aren't any left", "a sub-agent for each"):
-
-1. Run them one at a time, never overlapping: search results lag, so overlapping runs pick the same item.
-2. With sub-agents, give each run its own, launched only after the previous one has reported. Its prompt carries the skill name and arguments, "Follow the skill from Step 1", the items earlier runs already handled or parked (to skip), and "Wait for your own sub-agents to finish before reporting".
-3. Stop early on "Nothing to do".
-4. Finish with one table: run, item, outcome (done, parked, nothing to do), link, and what is waiting on the user. Then say how many runs completed out of how many asked.
-<!-- /SHARED: repeated-runs -->
+For more than one run ("five times", "until there aren't any left", "a sub-agent for each"), read [references/repeated-runs.md](references/repeated-runs.md) before the first.
+<!-- /SHARED: repeated-runs-pointer -->
 
 <!-- SHARED: drupal-gotchas -->
 ## How drupal.org differs
 
 - **Two hostnames, one service.** The API is at `git.drupalcode.org`; git is at `git.drupal.org`. Each fails on the other's host, so take remote URLs from the API's `ssh_url_to_repo` instead of composing them.
-- **Two repositories per merge request**: it targets `project/<project>`, but its branch lives in the fork `issue/<project>-<issue-id>`; push to the fork.
+- **Two repositories per merge request**: it targets `project/<project>`, but its branch lives in the fork `issue/<project>-<issue-iid>`; push to the fork.
 - **The pipeline may be on the fork or the parent project.** Use `head_pipeline.project_id` from a single-merge-request read (fall back to `source_project_id`); the wrong one returns a flat `404`.
 - **A green pipeline can hide red jobs**: never match on job names; read each job's `allow_failure` and treat a forgiven failure as a failure.
 
@@ -76,14 +73,15 @@ Never try both GitLab and drupal.org and keep whichever answers. `read-issue.sh`
 bash <this skill's directory>/scripts/read-issue.sh <project> <issue-ref>
 ```
 
-It returns one JSON object either way (`source`, `title`, `status`, `actionable`, `writable`, `url`, `description`). Act on its exit code:
+It returns one JSON object either way (`source`, `title`, `status`, `actionable`, `writable`, `url`, `labels`, `description`). Act on its exit code:
 
 - **0** → read. `actionable: false` means fixed, closed, postponed or already reviewed-and-tested: leave it alone. `writable: false` means `/do:` cannot be posted, so hand back to the user instead.
-- **6** → unreadable in this project's world. Report it; do **not** try the other world.
+- **5** → unreadable in this project's world. Report it; do **not** try the other world.
 - **7** → read, but it belongs to a different project, so the number was read in the wrong world. Report it and discard the result.
 
 Two `glab api` habits: `-f` sends a plain string while `-F` types its value and reads `@path` as a file's contents; `--paginate` prints one JSON array per page, so merge them with `jq -s 'add'`.
 <!-- /SHARED: drupal-gotchas -->
+
 ## Workflow
 
 ### 1. Pick one merge request
@@ -100,16 +98,15 @@ glab api --hostname git.drupalcode.org "projects/<namespace>%2F<project>/issues/
 drupalorg mr:list <n> --format=llm
 ```
 
-**Otherwise**, look for merge requests waiting on you:
+**Otherwise**, look for merge requests waiting on you, as reviewer or assignee. Each trailing `<project>!<iid>` names one to pass over: one this session already reviewed.
 
 ```bash
-MY_ID=$(glab api --hostname git.drupalcode.org user | jq -r '.id')
-glab api --hostname git.drupalcode.org \
-    "merge_requests?reviewer_id=$MY_ID&state=opened&scope=all&order_by=updated_at&sort=desc&per_page=30" |
-    jq -r '.[] | "\(.references.full)\t\(.author.username)\t\(.title)"'
+bash <this skill's directory>/scripts/find-reviews.sh [<project>!<iid>...]
 ```
 
-Also try `assignee_id` instead of `reviewer_id`, for projects that assign rather than request review. If both are empty, report "Nothing to review" and stop.
+- **0** → merge requests still to review, most recently updated first; take the first. `reviewed=stale` means you reviewed an earlier commit and the author has pushed since: review what changed, and say in the summary that it follows an earlier review.
+- **6** → none waiting on you, or every one already reviewed at its current commit (the `skipped` lines on stderr). Report "Nothing to review" and stop.
+- **5** → the search could not be read. Report it and stop.
 
 If the author is you, review it when asked, but open the summary by saying you wrote it, so nobody mistakes it for an independent sign-off.
 
@@ -134,7 +131,9 @@ ISSUE_REF=$(jq -r '.issue_ref // empty' <tmp>/review.json)
 [ -n "$ISSUE_REF" ] && bash <this skill's directory>/scripts/read-issue.sh <project> "$ISSUE_REF" > <tmp>/issue.json
 ```
 
-Exit codes are in [The issue lives in one of two places](#the-issue-lives-in-one-of-two-places). A null `issue_ref`, or exit **6**, means reviewing without the requirement: do it anyway, and say in the summary that you could not check it against the issue. Exit **7** means a different project's issue: discard it and treat the requirement as unavailable.
+Exit codes are in [The issue lives in one of two places](#the-issue-lives-in-one-of-two-places). A null `issue_ref`, or exit **5**, means reviewing without the requirement: do it anyway, and say in the summary that you could not check it against the issue. Exit **7** means a different project's issue: discard it and treat the requirement as unavailable.
+
+Note three values for the steps below: `<head-sha>` and `<base-sha>` (`jq -r '.diff_refs | "head_sha=\(.head_sha) base_sha=\(.base_sha)"' <tmp>/review.json`), and the issue number just read as `<issue-ref>`.
 
 ### 3. Read what was actually asked
 
@@ -163,9 +162,9 @@ glab api --hostname git.drupalcode.org \
     "projects/<namespace>%2F<project>/repository/files/<path>/raw?ref=<head-sha>"
 ```
 
-A file flagged `too_large` or `collapsed` comes with an empty `diff`, which is not "nothing to review". Diff it yourself from the two raw files, `ref=<base-sha>` against `ref=<head-sha>` (both from `diff_refs`), with `diff -u`; a new or deleted file has only one side. If even that is too large to read, say in the summary which files went unreviewed.
+A file flagged `too_large` or `collapsed` comes with an empty `diff`, which is not "nothing to review". Diff it yourself from the two raw files, `ref=<base-sha>` against `ref=<head-sha>`, with `diff -u`; a new or deleted file has only one side. If even that is too large to read, say in the summary which files went unreviewed.
 
-Split the review across sub-agents by *concern*, not file, launched together per [Sub-agents](#sub-agents). A reasonable default is one each for correctness, Drupal API conventions, tests and security, each given the diff and the Step 3 summary.
+For a diff of more than a few files, split the review across sub-agents by *concern*, not file, launched together per [Sub-agents](#sub-agents). A reasonable default is one each for correctness, Drupal API conventions, tests and security, each given the diff and the Step 3 summary.
 
 Beyond ordinary code review, check:
 
@@ -205,12 +204,18 @@ Exit **7** means the wrong project or job id: check both.
 
 ### 6. Post the findings
 
-**Report here only** when the user asked for the review in chat, or not to post it: post nothing to GitLab and skip Step 7. Reply with the findings as a numbered list, blocking first, each with `path:line` and the fix, then the pipeline state.
+Number the findings, blocking first; the numbers are how the user picks which to have fixed in Step 8.
 
-A finding tied to a line goes inline as a resolvable thread. Write the body to a file, since the shell mangles markdown backticks and newlines. `<head-sha>` is the commit you reviewed, `jq -r '.diff_refs.head_sha' <tmp>/review.json`:
+**Report here only** when the user asked for the review in chat, or not to post it: post nothing to GitLab and skip Step 7. Reply as in Step 9.
+
+A finding tied to a line goes inline as a resolvable thread. Write the body to a file, ending with the disclosure line:
 
 ```bash
-printf '%s\n' "This runs on every request; consider caching it." > <tmp>/finding.md
+cat > <tmp>/finding.md <<'EOF'
+<the finding: what is wrong, why it matters, and the fix>
+
+AI-Generated: Yes
+EOF
 bash <this skill's directory>/scripts/post-inline-comment.sh <project> <iid> <head-sha> <path> <new-line> <tmp>/finding.md
 ```
 
@@ -236,18 +241,37 @@ glab api --hostname git.drupalcode.org -X POST \
 Then exactly one summary note, not resolvable, so it neither blocks merging nor counts as an open thread:
 
 ```bash
-glab mr note create <iid> -R git.drupalcode.org/<namespace>/<project> --resolvable=false < <tmp>/summary.md
+cat > <tmp>/summary.md <<'EOF'
+**<verdict>** — <n> blocking, <n> suggestions. Reviewed at <the first 8 characters of head-sha>.
+
+<whether the change does what the issue asked, and anything out of scope>
+
+**Blocking**
+1. <finding, with path:line>
+
+**Suggestions**
+2. <finding, with path:line>
+
+**Pipeline**: <what Step 5 found: green, new failures, or failures the target branch already has>
+
+AI-Generated: Yes
+
+<!-- loachbot:review <head-sha> -->
+EOF
+glab mr note create <iid> -R git.drupalcode.org/<namespace>/<project> --resolvable=false -m "$(cat <tmp>/summary.md)"
 ```
 
-In order: whether the change does what the issue asked, anything out of scope, blocking findings, suggestions, and the pipeline state. Separate *blocking* from *nice to have* explicitly, and say plainly when the change is good.
+The verdict is one of "Needs work" (something blocks), "Looks good, with suggestions" or "Looks good"; say plainly when the change is good, and drop a heading with nothing under it. The last line is a hidden marker with the full `<head-sha>`: it is how `find-reviews.sh` knows this commit has been reviewed, so never leave it out or shorten it.
 
 ### 7. Hand it back
 
 Only when something blocks, and only when `writable` was `true` in Step 2, move the issue to needs-work. The `/do:` lines are drupal.org bot commands, so post them **verbatim**:
 
 ```bash
-glab issue note <issue-id> -R git.drupalcode.org/<namespace>/<project> -m "$(cat <<'EOF'
-Reviewed, comments inline.
+glab issue note <issue-ref> -R git.drupalcode.org/<namespace>/<project> -m "$(cat <<'EOF'
+Reviewed [MR !<iid>](https://git.drupalcode.org/<namespace>/<project>/-/merge_requests/<iid>): <n> blocking, comments inline.
+
+AI-Generated: Yes
 
 /do:label ~"state::needsWork"
 EOF
@@ -260,67 +284,37 @@ When nothing blocks, **stop**. Do not set `state::rtbc`, approve or merge: say n
 
 ### 8. Fix it, when asked
 
-Only when the user asks to apply findings to the merge request. This leaves the read-only review, under `loachbot-gitlab-mr`'s rules. Take a worktree on the fork's branch, rebased:
+Only when the user asks to apply findings to the merge request. This leaves the read-only review: read [references/fix-findings.md](references/fix-findings.md) and follow it.
 
-```bash
-RC=0
-WT=$(bash <this skill's directory>/scripts/setup-worktree.sh <project> mr <iid>) || RC=$?
-echo "setup-worktree.sh exit $RC WT=$WT"
-```
+### 9. Report
 
-Its stderr carries `remote=fork-mr-<iid>`, the merge request's own remote for its fork. On **0**, the printed `WT=` is the `<worktree-path>` every later block works in. Act on the printed exit code:
+Reply with the same shape as the summary note, so a review reads the same wherever it lands:
 
-- **3** → the rebase conflicted and was aborted. Leave it to `loachbot-gitlab-mr`; report it and stop.
-- **6** → the branch lives in the project itself, not a fork, so pushing would rewrite the canonical repository. Report it and stop.
-- **4** → another live worktree (named on stderr) has the branch. Remove it only if it is a LoachBot worktree under `<project>.worktrees/` and `git -C <stale-path> status --short` prints nothing: `git worktree remove <stale-path>`, then `git worktree prune`, and rerun. Otherwise it may hold somebody's uncommitted work: report it and stop.
-- Any other non-zero → stderr names what failed. Report it and stop.
+> \<verdict\>: https://git.drupalcode.org/\<namespace\>/\<project\>/-/merge_requests/\<iid\> — \<n\> blocking, \<n\> suggestions, reviewed at \<short head sha\>
+>
+> \<the numbered findings, blocking first, each with `path:line` and the fix\>
+>
+> Pipeline: \<what Step 5 found\>
+>
+> \<what was posted: n inline threads and a summary, and whether the issue moved to needs work; or "nothing posted", in report-here-only mode\>
+>
+> **Over to you:**
+> - \<decide which findings are worth addressing; "fix 1 and 3" has them applied and their threads resolved\>
+> - \<threads stay open until resolved, and `loachbot-gitlab-mr` will not hand the issue back while any are\>
+> - \<anything that could not be checked: the issue, a file too large to read, the pipeline\>
 
-Fix only the findings the user picked, by their review number, delegating per [Sub-agents](#sub-agents) with `<worktree-path>`. One commit per finding when asked, each `Issue #<issue-id>: <the finding, briefly>`. Then push and wait for every job, forgiven ones included:
-
-```bash
-git -C <worktree-path> push --force-with-lease fork-mr-<iid> "HEAD:<source-branch>"
-```
-
-```bash
-bash <this skill's directory>/scripts/wait-for-pipeline.sh <project> <iid> "$(git -C <worktree-path> rev-parse HEAD)"
-```
-
-Run it with a 600000 ms tool timeout: it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes).
-
-- **0** → every job passed, or the commit configures no CI. Continue.
-- **1** → `new:` lists what the fixes broke. Fix it and push again; after two attempts, report the failing jobs and stop without resolving threads.
-- **2** → only failures the target branch already has. Fix nothing; name them in the report.
-- **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Report it with the URL and stop.
-- **8** → still running, or no pipeline has appeared yet. Run it again; after three runs, report the pending jobs and stop.
-
-Read a failing job's log with Step 5's `job-log.sh`, from the pipeline project the wait prints.
-
-Once pushed and green, reply on and resolve each fixed finding's thread, passing the commit that fixed it:
-
-```bash
-bash <this skill's directory>/scripts/resolve-threads.sh <project> <iid> <commit-sha> <discussion-id>...
-```
-
-- **0** → resolved. Report the commits.
-- **1** → the threads named on stderr were not resolved; resolving needs the author or a maintainer. Report them.
-- **5** → the merge request, or your own user, could not be read. Report it. A rerun is safe: a thread whose last note is already your reply is resolved without replying again.
-
-Then remove the worktree, its local branch and its remote; the work is pushed:
-
-```bash
-cd "${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}/drupalcode/<project>"
-git worktree remove <worktree-path> --force
-git branch -D mr-<iid>
-git remote remove fork-mr-<iid>
-```
+List only what applies.
 
 ## Rules
 
 - Review exactly one merge request per run; for more, see [Repeated runs](#repeated-runs).
-- Read-only against git unless Step 8 is requested: never clone, check out, push, rebase or merge; everything goes through the API, so it may run alongside any other LoachBot run. Step 8 takes a worktree in the shared clone under `loachbot-gitlab-mr`'s rules: push only to `fork-mr-<iid>`, with `--force-with-lease`, and never merge.
+- Read-only against git unless Step 8 is requested: never clone, check out, push, rebase or merge; everything goes through the API, so it may run alongside any other LoachBot run.
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.
 <!-- /SHARED: one-run-per-clone -->
 - Never approve, set `state::rtbc` or merge. The most this skill sets is `state::needsWork`, and only when a finding genuinely blocks.
-- Post inline comments only on lines the diff touches, and one summary note per run; nothing in report-here-only mode.
+- Post inline comments only on lines the diff touches, and one summary note per run, carrying its `loachbot:review` marker; nothing in report-here-only mode.
+<!-- SHARED: ai-disclosure -->
+- End everything you write to drupal.org (an issue, a description, a comment, a review finding) with `AI-Generated: Yes`, on a line of its own above any `/do:` lines: drupal.org's [AI policy](https://www.drupal.org/docs/develop/issues/issue-procedures-and-etiquette/policy-on-the-use-of-ai-when-contributing-to-drupal) covers text as well as code, and names comments. A comment that is only a `/do:` command needs none.
+<!-- /SHARED: ai-disclosure -->
 - Judge the change against the issue and the target branch, not how you would have written it. Style preferences `phpcs` does not enforce are not findings.

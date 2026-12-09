@@ -7,14 +7,18 @@ Checks, per skill:
   * `name` matches the directory, `metadata.homepage` is exactly this skill's GitHub URL,
     and no `github-*` metadata keys (added by `gh skills install`) are committed
   * every ```bash, ```sh and ```shell block parses under `bash -n`, once <placeholders>
-    are substituted - in every SKILL.md, README.md and AGENTS.md
-  * every scripts/*.sh referenced by SKILL.md exists, and none sit there unreferenced
+    are substituted - in every SKILL.md, references/*.md, README.md and AGENTS.md
+  * every references/*.md is linked from its SKILL.md, and every one linked exists
+  * every scripts/*.sh referenced by a skill's documents exists, and none sit there
+    unreferenced - by a document, or by a sibling script that runs it
   * scripts marked `# SHARED:` are byte-identical in every skill that carries a copy
+  * `# SHARED-BLOCK: name` ... `# /SHARED-BLOCK: name` regions inside scripts are paired,
+    carried by at least two scripts, and identical wherever they appear
   * a script's `Exit codes:` block lists exactly the codes it really exits with
-  * SKILL.md says what to do about every exit code a script can hand back, at every
-    place the script is called
-  * SKILL.md sections marked `<!-- SHARED: -->` are well-formed, paired, unnested, used
-    by at least two skills, and identical wherever they appear
+  * a skill's documents say what to do about every exit code a script can hand back,
+    at every place the script is called
+  * document sections marked `<!-- SHARED: -->` are well-formed, paired, unnested, used
+    by at least two documents, and identical wherever they appear
   * README.md names every skill as `/<name>`, and its `#anchor` links resolve
   * scripts start with a shebang and pass shellcheck, when shellcheck is installed
 
@@ -50,6 +54,11 @@ SHARED_MARKER_RE = re.compile(r"^<!-- (?P<close>/?)SHARED: (?P<name>[a-z0-9]+(?:
 # silently turning a shared section into an unchecked one.
 SHARED_LOOSE_RE = re.compile(r"<!--\s*/?\s*SHARED", re.IGNORECASE)
 SCRIPT_REF_RE = re.compile(r"scripts/([A-Za-z0-9._-]+\.sh)")
+# How one script runs another that sits beside it.
+SIBLING_REF_RE = re.compile(r"\$HERE/([A-Za-z0-9._-]+\.sh)")
+REFERENCE_LINK_RE = re.compile(r"references/([A-Za-z0-9._-]+\.md)")
+BLOCK_MARKER_RE = re.compile(r"^# (?P<close>/?)SHARED-BLOCK: (?P<name>[a-z0-9]+(?:-[a-z0-9]+)*)$")
+BLOCK_LOOSE_RE = re.compile(r"#\s*/?\s*SHARED-BLOCK", re.IGNORECASE)
 HOMEPAGE = "https://github.com/RobLoach/skills/blob/main/skills/{name}/SKILL.md"
 # Characters that make a plain YAML scalar mean something else when they lead it.
 YAML_INDICATORS = "[]{},&*!|>'\"%@`#"
@@ -59,6 +68,26 @@ failures: list[str] = []
 
 def fail(where: object, message: str) -> None:
     failures.append(f"{where}: {message}")
+
+
+def documents(skill_dir: Path) -> list[Path]:
+    """SKILL.md plus the references/*.md it hands the agent on to.
+
+    A reference is part of the skill: the agent runs its blocks and acts on its exit
+    codes exactly as it does SKILL.md's, so every check on one applies to the other.
+    """
+    found = []
+    if (skill_dir / "SKILL.md").is_file():
+        found.append(skill_dir / "SKILL.md")
+    return found + sorted((skill_dir / "references").glob("*.md"))
+
+
+def sibling_calls(skill_dir: Path) -> set[str]:
+    """Scripts that another script in the same skill runs as `$HERE/<name>.sh`."""
+    called: set[str] = set()
+    for script in (skill_dir / "scripts").glob("*.sh"):
+        called |= {n for n in SIBLING_REF_RE.findall(script.read_text()) if n != script.name}
+    return called
 
 
 def scalar(value: str) -> tuple[str | None, str | None]:
@@ -228,22 +257,88 @@ def check_frontmatter(skill_dir: Path, skill_md: Path, text: str) -> None:
             )
 
 
-def check_scripts(skill_dir: Path, text: str) -> None:
+def check_scripts(skill_dir: Path) -> None:
     scripts_dir = skill_dir / "scripts"
-    referenced = set(SCRIPT_REF_RE.findall(text))
-
-    for name in sorted(referenced):
-        if not (scripts_dir / name).is_file():
-            fail(skill_dir, f"SKILL.md references scripts/{name}, which does not exist")
+    referenced: set[str] = set()
+    for doc in documents(skill_dir):
+        names = set(SCRIPT_REF_RE.findall(doc.read_text()))
+        for name in sorted(names):
+            if not (scripts_dir / name).is_file():
+                fail(doc, f"references scripts/{name}, which does not exist")
+        referenced |= names
 
     if not scripts_dir.is_dir():
         return
 
+    # A script the agent never calls itself is still live when a sibling runs it.
+    called = sibling_calls(skill_dir)
+    for name in sorted(called):
+        if not (scripts_dir / name).is_file():
+            fail(skill_dir, f"a script runs $HERE/{name}, which does not exist")
+
     for script in sorted(scripts_dir.glob("*.sh")):
-        if script.name not in referenced:
-            fail(script, "not referenced anywhere in SKILL.md")
+        if script.name not in referenced and script.name not in called:
+            fail(script, "not referenced by SKILL.md, a reference, or a sibling script")
         if not script.read_text().startswith("#!"):
             fail(script, "missing a shebang line")
+
+
+def check_references(skill_dir: Path) -> None:
+    """A reference nobody links is never read; a link to a missing one is a dead end."""
+    skill_md = skill_dir / "SKILL.md"
+    linked = set(REFERENCE_LINK_RE.findall(skill_md.read_text()))
+    present = {p.name for p in (skill_dir / "references").glob("*.md")}
+    for name in sorted(present - linked):
+        fail(skill_dir / "references" / name, "not linked from SKILL.md as references/" + name)
+    for doc in documents(skill_dir):
+        for name in sorted(set(REFERENCE_LINK_RE.findall(doc.read_text())) - present):
+            fail(doc, f"links references/{name}, which does not exist")
+
+
+def check_shared_blocks(skill_dirs: list[Path]) -> None:
+    """A `# SHARED-BLOCK:` region must be identical in every script that carries it.
+
+    Some logic is needed by scripts that are otherwise different files - reading a
+    pipeline's jobs, checking a clone's origin - and a skill installs alone, so it
+    cannot be sourced from one place. The markers hold the copies together the way
+    `<!-- SHARED: -->` does for documents.
+    """
+    by_name: dict[str, dict[Path, str]] = {}
+    for skill_dir in skill_dirs:
+        for script in sorted((skill_dir / "scripts").glob("*.sh")):
+            lines = script.read_text().split("\n")
+            open_name: str | None = None
+            open_line = 0
+            for lineno, line in enumerate(lines, start=1):
+                if not BLOCK_LOOSE_RE.search(line):
+                    continue
+                where = f"{script}:{lineno}"
+                marker = BLOCK_MARKER_RE.match(line)
+                if marker is None:
+                    fail(where, f"malformed SHARED-BLOCK marker {line!r}")
+                    continue
+                name = marker.group("name")
+                if not marker.group("close"):
+                    if open_name is not None:
+                        fail(where, f"SHARED-BLOCK {name} opens inside {open_name}")
+                        continue
+                    open_name, open_line = name, lineno
+                elif name != open_name:
+                    fail(where, f"`# /SHARED-BLOCK: {name}` closes nothing open here")
+                    open_name = None
+                else:
+                    by_name.setdefault(name, {})[script] = "\n".join(lines[open_line - 1 : lineno])
+                    open_name = None
+            if open_name is not None:
+                fail(f"{script}:{open_line}", f"SHARED-BLOCK {open_name} is never closed")
+
+    for name, copies in sorted(by_name.items()):
+        first, *rest = sorted(copies)
+        if not rest:
+            fail(first, f"SHARED-BLOCK {name} appears in no other script; share it or drop the markers")
+        for other in rest:
+            if copies[first] != copies[other]:
+                fail(other, f"differs from {first}; SHARED-BLOCK copies of {name} must match")
 
 
 def check_shared_scripts(skill_dirs: list[Path]) -> None:
@@ -273,7 +368,7 @@ def check_shared_scripts(skill_dirs: list[Path]) -> None:
 
 
 def check_shared_sections(skill_dirs: list[Path]) -> None:
-    """A SKILL.md block marked `<!-- SHARED: -->` must be identical wherever it appears.
+    """A document block marked `<!-- SHARED: -->` must be identical wherever it appears.
 
     Skills are standalone copies, not includes of one source, so shared guidance
     drifts a sentence at a time unless something holds the copies together. That only
@@ -284,10 +379,7 @@ def check_shared_sections(skill_dirs: list[Path]) -> None:
     by_name: dict[str, dict[Path, str]] = {}
     broken = len(failures)
 
-    for skill_dir in skill_dirs:
-        skill_md = skill_dir / "SKILL.md"
-        if not skill_md.is_file():
-            continue
+    for skill_md in [doc for skill_dir in skill_dirs for doc in documents(skill_dir)]:
         text = skill_md.read_text()
         lines = text.split("\n")
         open_name: str | None = None
@@ -334,7 +426,7 @@ def check_shared_sections(skill_dirs: list[Path]) -> None:
         if not rest and not broken:
             fail(
                 first,
-                f"SHARED section {name} appears in no other SKILL.md, so nothing "
+                f"SHARED section {name} appears in no other document, so nothing "
                 "holds it to anything; share it or drop the markers",
             )
         for other in rest:
@@ -427,24 +519,21 @@ def check_handled_exit_codes(skill_dirs: list[Path]) -> None:
     passes another command's code through can hand back codes no list could enumerate.
     """
     for skill_dir in skill_dirs:
-        skill_md = skill_dir / "SKILL.md"
-        if not skill_md.is_file():
-            continue
-        text = skill_md.read_text()
-        heads = headings(text)
-        calls = [(m.start(), m.group(1)) for m in SCRIPT_REF_RE.finditer(text)]
-
-        regions: dict[str, list[tuple[int, str]]] = {}
-        for index, (start, name) in enumerate(calls):
-            enclosing = [level for offset, level, _ in heads if offset < start]
-            level = enclosing[-1] if enclosing else 6
-            end = calls[index + 1][0] if index + 1 < len(calls) else len(text)
-            for offset, head_level, _ in heads:
-                if start < offset < end and head_level <= level:
-                    end = offset
-                    break
-            line = text.count("\n", 0, start) + 1
-            regions.setdefault(name, []).append((line, text[start:end]))
+        regions: dict[str, list[tuple[str, str]]] = {}
+        for doc in documents(skill_dir):
+            text = doc.read_text()
+            heads = headings(text)
+            calls = [(m.start(), m.group(1)) for m in SCRIPT_REF_RE.finditer(text)]
+            for index, (start, name) in enumerate(calls):
+                enclosing = [level for offset, level, _ in heads if offset < start]
+                level = enclosing[-1] if enclosing else 6
+                end = calls[index + 1][0] if index + 1 < len(calls) else len(text)
+                for offset, head_level, _ in heads:
+                    if start < offset < end and head_level <= level:
+                        end = offset
+                        break
+                line = text.count("\n", 0, start) + 1
+                regions.setdefault(name, []).append((f"{doc}:{line}", text[start:end]))
 
         for script in sorted((skill_dir / "scripts").glob("*.sh")):
             body = script.read_text()
@@ -463,13 +552,13 @@ def check_handled_exit_codes(skill_dirs: list[Path]) -> None:
                 continue
 
             # A script nobody references is reported by check_scripts already.
-            for line, region in regions.get(script.name, []):
+            for where, region in regions.get(script.name, []):
                 if "any other non-zero" in region.lower():
                     continue
                 handled = {int(m) for m in re.findall(r"\*\*(\d+)\*\*", region)}
                 for missing in sorted(raised - handled):
                     fail(
-                        f"{skill_md}:{line}",
+                        where,
                         f"scripts/{script.name} can exit {missing}, but nothing after "
                         "this call says what the agent should do about it",
                     )
@@ -550,12 +639,14 @@ def main() -> int:
         if not skill_md.is_file():
             fail(skill_dir, "has no SKILL.md")
             continue
-        text = skill_md.read_text()
-        check_frontmatter(skill_dir, skill_md, text)
-        check_bash_blocks(skill_md, text)
-        check_scripts(skill_dir, text)
+        check_frontmatter(skill_dir, skill_md, skill_md.read_text())
+        for doc in documents(skill_dir):
+            check_bash_blocks(doc, doc.read_text())
+        check_scripts(skill_dir)
+        check_references(skill_dir)
 
     check_shared_scripts(skill_dirs)
+    check_shared_blocks(skill_dirs)
     check_exit_codes(skill_dirs)
     check_handled_exit_codes(skill_dirs)
     check_shared_sections(skill_dirs)

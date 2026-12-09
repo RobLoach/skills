@@ -23,7 +23,7 @@
 #
 # Exit codes:
 #   0  Issue read. JSON on stdout.
-#   6  The issue could not be read from the world this project belongs to. Report it;
+#   5  The issue could not be read from the world this project belongs to. Report it;
 #      do not try the other world.
 #   7  Read, but it belongs to a different project - the number was interpreted in the
 #      wrong world. Report it and do not use the result.
@@ -47,7 +47,7 @@ META=$(api "projects/$NAMESPACE%2F$PROJECT" 2>/dev/null) || META=null
 ISSUES_ENABLED=$(printf '%s' "$META" | jq -r '.issues_enabled? | booleans' 2>/dev/null) || ISSUES_ENABLED=
 if [ -z "$ISSUES_ENABLED" ]; then
     echo "cannot tell whether $NAMESPACE/$PROJECT keeps its issues in GitLab" >&2
-    exit 6
+    exit 5
 fi
 
 if [ "$ISSUES_ENABLED" = true ]; then
@@ -55,7 +55,7 @@ if [ "$ISSUES_ENABLED" = true ]; then
     if ! ISSUE=$(api "projects/$NAMESPACE%2F$PROJECT/issues/$REF" 2>/dev/null) ||
         [ "$(printf '%s' "$ISSUE" | jq -r '.iid // empty')" = "" ]; then
         echo "$NAMESPACE/$PROJECT keeps its issues in GitLab, but issue $REF is not there" >&2
-        exit 6
+        exit 5
     fi
     # Matched by prefix: one project can spell a label several ways (project/ai has
     # `state::needs review`, `state::needs_review` and `state::needsReview`).
@@ -84,13 +84,13 @@ fi
 if ! command -v drupalorg >/dev/null 2>&1; then
     echo "$NAMESPACE/$PROJECT keeps its issues on drupal.org, which needs the drupalorg CLI" >&2
     echo "install it from https://github.com/mglaman/drupalorg-cli" >&2
-    exit 6
+    exit 5
 fi
 
 if ! NODE=$(drupalorg issue:show "$REF" --format=json 2>/dev/null) ||
     [ "$(printf '%s' "$NODE" | jq -r '.nid // empty')" = "" ]; then
     echo "drupal.org has no issue node $REF" >&2
-    exit 6
+    exit 5
 fi
 
 NODE_PROJECT=$(printf '%s' "$NODE" | jq -r '.field_project_machine_name // empty')

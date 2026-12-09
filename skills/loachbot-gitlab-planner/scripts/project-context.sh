@@ -24,7 +24,7 @@
 #
 # Exit codes:
 #   0  Context on stdout, as one JSON object.
-#   6  The project could not be read on the API host.
+#   5  The project could not be read on the API host.
 
 set -euo pipefail
 
@@ -46,7 +46,7 @@ META=$(api "projects/$ENC" 2>/dev/null) || META=''
 
 if [ "$(printf '%s' "${META:-null}" | jq -r '.id // empty')" = "" ]; then
     echo "cannot read $NAMESPACE/$PROJECT on $HOST" >&2
-    exit 6
+    exit 5
 fi
 
 # Every read goes to a file and reaches jq through --slurpfile rather than --argjson: a

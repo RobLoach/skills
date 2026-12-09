@@ -23,10 +23,15 @@
 # run and a push would land on the wrong fork.
 #
 # The worktree is recreated every run; the pushed fork branch is the source of truth.
-# Only the path goes to stdout. remote=, fork_branch=, target_branch= and resumed= go to
-# stderr as soon as they are known, so exits 3 and 5 carry them too: in issue mode the
-# fork branch is a guess otherwise. rebased= (false: left unrebased because of others'
-# commits) follows on 0 only.
+# Only the path goes to stdout. remote=, fork_branch=, target_branch=, resumed= and
+# remote_sha= go to stderr as soon as they are known, so exits 3 and 5 carry them too: in
+# issue mode the fork branch is a guess otherwise. rebased= (false: left unrebased
+# because of others' commits) follows on 0 only.
+#
+# remote_sha= is the fork branch as fetched here, empty when it does not exist yet. The
+# caller leases its force-push against that literal SHA, not the remote-tracking ref,
+# which any later fetch moves onto somebody else's push and so would let it be
+# overwritten. Issue forks are shared, so that somebody is likely.
 #
 # Exit codes:
 #   0  Ready. stdout is the worktree path.
@@ -37,9 +42,9 @@
 #   5  issue only: the branch carries other contributors' commits, named on stderr, and
 #      conflicts with the target branch. Rebasing would rewrite their work, so nothing
 #      was rebased; park.
-#   6  The merge request's branch lives in the target project itself, not a fork, so
+#   7  The merge request's branch lives in the target project itself, not a fork, so
 #      its fork remote would be the canonical repository and a force-push would rewrite
-#      it. Nothing was fetched or changed.
+#      it. Not this skill's to touch: nothing was fetched or changed.
 #   Any other non-zero: the project, merge request or fork could not be read, or the
 #   command named in stderr failed; report it.
 
@@ -100,7 +105,7 @@ FORK_URL=$(api "$FORK" | jq -r '.ssh_url_to_repo // empty') || FORK_URL=
 [ -n "$FORK_URL" ] || die "cannot read the fork ($FORK) for $MODE $IID; for an issue, run ensure-fork.sh"
 if [ "$FORK_URL" = "$UPSTREAM_URL" ]; then
     echo "$MODE $IID's branch lives in $NAMESPACE/$PROJECT itself, not a fork; refusing to touch it"
-    exit 6
+    exit 7
 fi
 
 if [ ! -d "$BASE/.git" ]; then
@@ -157,6 +162,12 @@ echo "remote=$FORK_REMOTE"
 echo "fork_branch=$FORK_BRANCH"
 echo "target_branch=$TARGET_BRANCH"
 echo "resumed=$RESUMED"
+REMOTE_SHA=
+if [ "$RESUMED" = true ]; then
+    REMOTE_SHA=$(git rev-parse --verify --quiet "refs/remotes/$FORK_REMOTE/$FORK_BRANCH") ||
+        die "$FORK_REMOTE has no branch $FORK_BRANCH"
+fi
+echo "remote_sha=$REMOTE_SHA"
 
 # issue mode takes whatever branch is newest, often somebody else's, unasked; mr mode is
 # a merge request the user chose to rebase. Author email is all git knows of "you", so a

@@ -6,13 +6,19 @@
 # Usage: bash scripts/find-mrs.sh [project]
 #
 # Prints one line per merge request:
-#   <namespace>/<project>!<iid>\t<target-branch>\tpipeline=<status>\tfailing=<n>\t<title>
+#   <namespace>/<project>!<iid>\t<target-branch>\tpipeline=<status>\tfailing=<n>\tbehind=<n>\tconflicts=<yes|no|?>\t<title>
 #
 # Triage on `failing` (latest attempts that failed, forgiven ones included), not
 # `pipeline=`: drupal.org's `allow_failure` jobs leave a pipeline `success` with them red.
 # Jobs of downstream pipelines count too. `failing=?` means the jobs could not be read,
 # or the pipeline ended red, canceled or blocked with no failed job to show for it.
 # The list endpoint omits head_pipeline, so each merge request is read on its own.
+#
+# `behind` is how many commits the target branch has that the source does not (`?` when
+# GitLab did not say). `conflicts` is GitLab's own merge check, believed only once it
+# has run: an `unchecked` merge request reports no conflicts whatever the truth, and can
+# sit unchecked indefinitely, so that reads `?` - unless it is behind by nothing, which
+# cannot conflict. Together they let a clean merge request be left alone without a clone.
 #
 # Exit codes:
 #   0  Merge requests printed.
@@ -40,6 +46,7 @@ fi
 
 api() { glab api --hostname "$HOST" "$@"; }
 
+# SHARED-BLOCK: pipeline-jobs
 # A pipeline's jobs plus those of the pipelines its bridges trigger, as one array of
 # {id, name, status, allow_failure, project_id}. A bridge without `strategy: depend`
 # stays green whatever its child does, so only the child's own jobs say red. Child jobs
@@ -66,6 +73,7 @@ pipeline_jobs() {
         jq -r '.[] | select(.down) | "\(.name)\t\(.down.project_id)\t\(.down.id)"')
     printf '%s' "$ALL"
 }
+# /SHARED-BLOCK: pipeline-jobs
 
 if ! MY_ID=$(api user 2>/dev/null | jq -r '.id // empty') || [ -z "$MY_ID" ]; then
     echo "cannot read the authenticated user from $HOST" >&2
@@ -93,7 +101,7 @@ fi
 PRINTED=0
 SKIPPED=0
 while read -r PID MR_IID; do
-    MR=$(api "projects/$PID/merge_requests/$MR_IID" 2>/dev/null) || MR=''
+    MR=$(api "projects/$PID/merge_requests/$MR_IID?include_diverged_commits_count=true" 2>/dev/null) || MR=''
     if [ -z "$MR" ]; then
         SKIPPED=$((SKIPPED + 1))
         echo "cannot read merge request !$MR_IID in project $PID; skipped" >&2
@@ -115,7 +123,11 @@ while read -r PID MR_IID; do
         esac
     fi
     printf '%s' "$MR" | jq -r --arg failing "$FAILING" \
-        '"\(.references.full)\t\(.target_branch)\tpipeline=\(.head_pipeline.status // "none")\tfailing=\($failing)\t\(.title)"'
+        '(.diverged_commits_count // "?") as $behind
+         | (if .has_conflicts == true or .merge_status == "cannot_be_merged" then "yes"
+            elif .merge_status == "can_be_merged" or $behind == 0 then "no"
+            else "?" end) as $conflicts
+         | "\(.references.full)\t\(.target_branch)\tpipeline=\(.head_pipeline.status // "none")\tfailing=\($failing)\tbehind=\($behind)\tconflicts=\($conflicts)\t\(.title)"'
     PRINTED=$((PRINTED + 1))
 done <<<"$CANDIDATES"
 

@@ -52,6 +52,7 @@ esac
 
 api() { glab api --hostname "$HOST" "$@"; }
 
+# SHARED-BLOCK: pipeline-jobs
 # A pipeline's jobs plus those of the pipelines its bridges trigger, as one array of
 # {id, name, status, allow_failure, project_id}. A bridge without `strategy: depend`
 # stays green whatever its child does, so only the child's own jobs say red. Child jobs
@@ -78,6 +79,7 @@ pipeline_jobs() {
         jq -r '.[] | select(.down) | "\(.name)\t\(.down.project_id)\t\(.down.id)"')
     printf '%s' "$ALL"
 }
+# /SHARED-BLOCK: pipeline-jobs
 
 # Failing jobs of one pipeline as "name<TAB>id<TAB>project" lines, newest attempt per name.
 failing_jobs() {
