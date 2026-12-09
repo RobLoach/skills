@@ -11,6 +11,7 @@ A collection of AI agent skills focused on developing and maintaining open-sourc
 - [GitLab Issue Fixer](#gitlab-issue-fixer): Claims one drupal.org issue and opens a merge request for it
 - [GitLab Merge Request Fixer](#gitlab-merge-request-fixer): Rebases one drupal.org merge request and makes every CI job green
 - [GitLab Merge Request Reviewer](#gitlab-merge-request-reviewer): Reviews one drupal.org merge request and posts its findings inline
+- [Status](#status): Shows what is waiting on you, and what is waiting on a fixer, across both
 
 ## The loop
 
@@ -28,7 +29,7 @@ PR Fixer          addresses the comments, marks it ready for review
 You               merge it
 ```
 
-Nothing moves without you: the Planner files only what you approve, a PR reaches the PR Fixer only once you set it back to **Draft**, and merging is yours.
+Nothing moves without you: the Planner files only what you approve, a PR reaches the PR Fixer only once you set it back to **Draft** with feedback on it, and merging is yours.
 
 The four GitLab skills chain the same way, with a `state::` label on the issue as the handoff:
 
@@ -39,22 +40,25 @@ Issue Fixer       claims an issue, opens a merge request, unassigns, state::need
                       │
 Reviewer          reads it against the issue, comments inline, state::needsWork
                       │
-You               decide what the findings are worth, and address them
+You               decide what the findings are worth, address them, resolve the threads
                       │
 MR Fixer          rebases onto the target branch, makes every CI job green, state::needsReview
                       │
 A maintainer      reviews and commits it
 ```
 
-None of the four merges, approves, or sets `state::rtbc` — review and commit belong to the project's maintainers.
+None of the four merges, approves, or sets `state::rtbc` — review and commit belong to the project's maintainers. The MR Fixer reads open review threads but does not answer them for you: while any is unresolved it leaves the issue's state alone and lists them.
+
+When you lose track of whose move it is, [Status](#status) reads both services and tells you.
 
 ## Installation
 
 1. Ensure you have the dependencies available:
    - Coding agent like [OpenCode](https://opencode.ai/) or [Claude Code](https://claude.com/claude-code)
    - [GitHub CLI](https://cli.github.com/) (`gh`), authenticated `gh auth status`
-   - `git`
-   - For the GitLab skills only: [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), authenticated `glab auth status --hostname git.drupalcode.org`, and [`jq`](https://jqlang.org/)
+   - `git` and [`jq`](https://jqlang.org/)
+   - For the GitLab skills only: [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), authenticated `glab auth status --hostname git.drupalcode.org`, and an SSH key on your drupal.org account — issue forks are pushed over SSH to `git.drupal.org`. `git` must be 2.38 or newer.
+   - Optional, for the GitLab fixers: [DDEV](https://ddev.com/) or Docker, to run a project's tests locally before pushing. Without either they rely on the pipeline.
    - Also for the GitLab skills, if you work on projects whose issues never moved to GitLab — Drupal core among them: [`drupalorg`](https://github.com/mglaman/drupalorg-cli). Reads need no login.
 
 2. Install every skill with `gh`:
@@ -67,13 +71,15 @@ None of the four merges, approves, or sets `state::rtbc` — review and commit b
 
 3. You're good to go! Run "Plan some issues for my most popular repo" to try it out.
 
-Each skill also answers to its own name as a slash command — `/loachbot-github-planner`, `/loachbot-github-issue`, `/loachbot-github-pr`, `/loachbot-gitlab-planner`, `/loachbot-gitlab-issue`, `/loachbot-gitlab-mr`, `/loachbot-gitlab-review` — on agents that support them.
+Each skill also answers to its own name as a slash command — `/loachbot-github-planner`, `/loachbot-github-issue`, `/loachbot-github-pr`, `/loachbot-gitlab-planner`, `/loachbot-gitlab-issue`, `/loachbot-gitlab-mr`, `/loachbot-gitlab-review`, `/loachbot-status` — on agents that support them.
 
 ## Skills
 
 ### GitHub Planner
 
 Reads a repository, learns its goals, and proposes a numbered, prioritized plan. Pick items to file as issues, fix directly on the default branch, or open as Pull Requests. It can also triage the existing issue queue, and plan several repositories at once.
+
+It reads in a detached worktree beside your clone, so a checkout you have work in is never switched or reset. An issue that depends on another says so with a `Blocked by #<n>` line, which the Issue Fixer honours.
 
 **Examples:**
 
@@ -87,7 +93,9 @@ Plan pntr_physfs and pntr_pixelfont, then make PRs for P1 and F2
 
 ### GitHub Issue Fixer
 
-Picks the most-recently-updated issue *created by and assigned to you*, implements the fix in a git worktree, opens a Pull Request, and verifies CI. For feedback, comment inline and set the PR back to Draft for the *Pull Request Fixer*.
+Picks one issue *created by and assigned to you*, implements the fix in a git worktree, opens a Pull Request, and verifies CI. For feedback, comment inline and set the PR back to Draft for the *Pull Request Fixer*.
+
+Issues somebody has commented on go first, most recently updated first — so commenting on an issue is how you move it to the front. Untouched issues follow oldest first, which is the order a plan was filed in. An issue whose body says `Blocked by #<n>` or `Depends on #<n>` waits until that one is closed, and every issue passed over is listed in the report with the reason.
 
 **Examples:**
 
@@ -102,7 +110,7 @@ LoachBot Issue fixes until there aren't any more left
 
 Finds your draft Pull Requests, addresses your reviewed inline comments in a dedicated worktree, reacts with 🚀 to each comment that was handled, verifies that the CI passes, then marks the PR back to ready for review.
 
-A Pull Request has to be **open**, a **draft**, **authored by you** and **assigned to you** to be picked up; assign PRs you opened by hand to yourself.
+A Pull Request has to be **open**, a **draft**, **authored by you** and **assigned to you** to be picked up; assign PRs you opened by hand to yourself. A draft with no feedback of yours left to address is passed over without cloning anything, so work-in-progress drafts are safe from it.
 
 **Examples:**
 
@@ -133,7 +141,9 @@ Plan issues for https://www.drupal.org/project/ai_ckeditor
 
 Picks up one open [drupal.org](https://www.drupal.org) issue you reported, claims it by commenting `/do:assign me`, implements the fix on the issue's shared fork, opens a merge request, then unassigns itself and sets `state::needsReview` with a short summary of what it did. Merge request descriptions are one short paragraph, a `Closes #<id>` line, and `AI-Generated: Yes`, because drupal.org's [AI policy](https://www.drupal.org/docs/develop/issues/issue-procedures-and-etiquette/policy-on-the-use-of-ai-when-contributing-to-drupal) requires disclosure.
 
-It only claims issues **you reported**, unless you name one directly, and skips anything with an open merge request or already at `state::needsReview` or beyond. Drupal core and other projects whose queue never moved to GitLab are out of scope.
+It only claims issues **you reported**, unless you name one directly, and skips anything with an open merge request, already at `state::needsReview` or beyond, or blocked by an issue that is still open — saying which, and why. Issues you already hold come first, then ones somebody has commented on, then untouched ones oldest first. Drupal core and other projects whose queue never moved to GitLab are out of scope.
+
+Every comment it posts — the handback summary, a parking question — ends with `AI-Generated: Yes` too: the policy covers text as well as code.
 
 Each run ends with a todo list of what it could not do for you: recording your contribution credit, reviewing the merge request, anything it noticed and left out of scope.
 
@@ -152,7 +162,7 @@ Takes one of your open [drupal.org](https://www.drupal.org) merge requests, reba
 
 That includes jobs the pipeline forgives behind a green badge (see the [FAQ](#faq)) — but only failures this branch introduces; ones already failing on the target branch are reported, not worked around.
 
-Name a merge request, or let it search yours for a failing job. It pushes only to the issue fork, and while review threads are unresolved it leaves the issue's state alone and tells you.
+Name a merge request, or let it search yours: one with a failing job or a conflict first, then one that is behind its target and may conflict. A merge request that is merely behind and rebases cleanly is left alone — re-running everyone's pipeline is not work. It pushes only to the issue fork, with a lease on the commit it started from, and while review threads are unresolved it leaves the issue's state alone and lists them.
 
 **Examples:**
 
@@ -170,6 +180,8 @@ Reviews one [drupal.org](https://www.drupal.org) merge request — yours or some
 
 It starts from the issue, since the most common finding is scope, and reads the pipeline per job so forgiven failures get called out. It is read-only against git by default, so it can run alongside the Fixer. Ask for the review "here" to get a numbered list without posting, or ask it to fix findings afterwards. It sets `state::needsWork` only when a finding blocks.
 
+The summary opens with a verdict and a count of blocking and non-blocking findings, and remembers the commit it covered, so "review the next one" moves on instead of reviewing the same merge request twice — and comes back to it once the author pushes.
+
 **Examples:**
 
 ```
@@ -178,6 +190,18 @@ What's wrong with ai_image_crop!14?
 Review the MR for https://www.drupal.org/i/3586558, just give me the review here
 Run LoachBot Review
 Review the merge requests waiting on me
+```
+
+### Status
+
+Reads GitHub and drupal.org and reports whose move everything is: parked questions waiting on your answer, Pull Requests and merge requests waiting on your review, merge requests with unresolved threads, and what is still queued for a fixer. Read-only — it never comments, labels or un-parks, and works with whichever of `gh` and `glab` you have.
+
+**Examples:**
+
+```
+Run LoachBot Status
+What is LoachBot waiting on me for?
+What's the status of my issues and pull requests?
 ```
 
 ## Update
@@ -193,6 +217,20 @@ The skills bake in a few defaults, so feel free to bend them to your own workflo
 
 - **Clone location**: base clones go in `~/Projects/<owner>/<repo>` (`~/Projects/drupalcode/<project>` for GitLab), with throwaway worktrees beside them in `<base>.worktrees/`. Set `LOACHBOT_PROJECTS_DIR` to move them. The skills treat the base clone as theirs and will check out the default branch in it, so don't share it with your own working clone; they stop rather than discard unpushed work.
 - **Namespace and host**: the GitLab skills assume drupal.org's `project/` namespace at `git.drupalcode.org`. `LOACHBOT_GITLAB_NAMESPACE` and `LOACHBOT_GITLAB_HOST` override both — use `sandbox` for a drupal.org sandbox project, or point them at another GitLab entirely.
+- **Waiting**: how long the skills wait on other systems, in seconds unless it is a count. The defaults fit a ten-minute command timeout; raise a ceiling only if your agent allows longer.
+
+  | Variable | Default | What it bounds |
+  |----------|---------|----------------|
+  | `LOACHBOT_CHECKS_INTERVAL` | `60` | Pause between polls of a Pull Request's checks |
+  | `LOACHBOT_CHECKS_ATTEMPTS` | `30` | Polls before giving up on pending checks |
+  | `LOACHBOT_CHECKS_CEILING` | `540` | Longest one wait on checks may run before it reports "still pending" |
+  | `LOACHBOT_CHECKS_SETTLE` | `30` | Wait for checks to register when no pushed commit is named |
+  | `LOACHBOT_PIPELINE_POLL` | `20` | Pause between polls of a drupal.org pipeline |
+  | `LOACHBOT_PIPELINE_TIMEOUT` | `420` | Longest one wait on a pipeline may run |
+  | `LOACHBOT_CLAIM_POLL`, `LOACHBOT_CLAIM_MAX_POLLS` | `5`, `96` | Wait for drupalbot to act on `/do:assign me` |
+  | `LOACHBOT_HANDBACK_POLL`, `LOACHBOT_HANDBACK_MAX_POLLS` | `5`, `96` | Wait for drupalbot to apply a handback |
+  | `LOACHBOT_FORK_POLL`, `LOACHBOT_FORK_MAX_POLLS` | `5`, `96` | Wait for drupalbot to create an issue fork |
+
 - **Commit style**: inherited from your global settings, for both commit messages and attribution. The GitLab skills additionally follow drupal.org's `Issue #<id>: <description>` convention.
 
 Record changes in your agent's memory or project instructions (e.g. "always clone into `~/src` instead") rather than editing `SKILL.md`, which `gh skills update` overwrites — or pin with `gh skills install --pin <tag-or-sha>`.
@@ -203,7 +241,10 @@ Every skill is checked on push and pull request by [`.github/workflows/validate.
 
 ```bash
 python3 .github/scripts/validate-skills.py
+bash tests/run.sh
 ```
+
+The first checks the skills against the repository's invariants; the second runs their scripts against canned `gh` and `glab` responses, so it needs no network and no account.
 
 See [`AGENTS.md`](AGENTS.md) for what it checks and the conventions it cannot, before adding a skill.
 
@@ -215,7 +256,7 @@ A namespace, so they're easy to find and to call out by name.
 
 **Why does my issue/PR title end with "(Needs Info)"?**
 
-A run hit something needing your judgment, so it posted a comment saying what it needs and parked the item. Reply to that comment; the next run restores the title and resumes with your answer. The *GitLab Issue Fixer* parks with a `state::blocked` label instead of renaming, and leaves alone any issue you blocked yourself.
+A run hit something needing your judgment, so it posted a comment saying what it needs and parked the item. Reply to that comment; the next run restores the title and resumes with your answer. Until you do, runs pass it over and say so, and *Status* lists it. The *GitLab Issue Fixer* parks with a `state::blocked` label instead of renaming, and leaves alone any issue you blocked yourself.
 
 **Does it record my drupal.org contribution credit?**
 
