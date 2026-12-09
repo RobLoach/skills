@@ -125,7 +125,8 @@ down here rather than left to be rediscovered:
 
 ## Tests
 
-`tests/run.sh` puts a fake `gh` and `glab` (`tests/bin/`) first on `PATH`. Each serves a
+`tests/run.sh` puts a fake `gh`, `glab` and `docker` (`tests/bin/`) first on `PATH`; git
+itself is real, run against repositories in a temporary directory. Each serves a
 fixture per endpoint from a per-test directory, fails like a 404 when there is none, and
 logs every call, so a test can assert that nothing was posted. A new script, exit code
 or skip rule gets a test there; the failure paths matter most, since those are the ones

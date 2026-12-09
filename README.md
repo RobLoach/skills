@@ -11,7 +11,9 @@ A collection of AI agent skills for maintaining open-source projects: they plan 
 - [GitLab Issue Fixer](#gitlab-issue-fixer): Claims one drupal.org issue and opens a merge request for it
 - [GitLab Merge Request Fixer](#gitlab-merge-request-fixer): Rebases one drupal.org merge request and makes every CI job green
 - [GitLab Merge Request Reviewer](#gitlab-merge-request-reviewer): Reviews one drupal.org merge request and posts its findings inline
+- [Triage](#triage): Reads the issues other people filed and proposes what to do with each
 - [Status](#status): Shows what is waiting on you, and what is waiting on a fixer, across both
+- [Cleanup](#cleanup): Removes the worktrees, branches and containers interrupted runs left behind
 
 ## The loop
 
@@ -45,7 +47,7 @@ MR Fixer          rebases onto the target branch, makes every CI job green, stat
 A maintainer      reviews and commits it
 ```
 
-Nothing moves without you, and none of the skills merges, approves, or sets `state::rtbc`. When you lose track of whose move it is, [Status](#status) tells you.
+Nothing moves without you, and none of the skills merges, approves, or sets `state::rtbc`. Issues other people file enter either loop through [Triage](#triage), and when you lose track of whose move it is, [Status](#status) tells you.
 
 ## Installation
 
@@ -64,7 +66,7 @@ Nothing moves without you, and none of the skills merges, approves, or sets `sta
 
 3. You're good to go! Run "Plan some issues for my most popular repo" to try it out.
 
-Each skill also answers to its own name as a slash command — `/loachbot-github-planner`, `/loachbot-github-issue`, `/loachbot-github-pr`, `/loachbot-gitlab-planner`, `/loachbot-gitlab-issue`, `/loachbot-gitlab-mr`, `/loachbot-gitlab-review`, `/loachbot-status` — on agents that support them.
+Each skill also answers to its own name as a slash command — `/loachbot-github-planner`, `/loachbot-github-issue`, `/loachbot-github-pr`, `/loachbot-gitlab-planner`, `/loachbot-gitlab-issue`, `/loachbot-gitlab-mr`, `/loachbot-gitlab-review`, `/loachbot-triage`, `/loachbot-status`, `/loachbot-cleanup` — on agents that support them.
 
 To update them later: `gh skills update --all`.
 
@@ -153,6 +155,18 @@ Review the MR for https://www.drupal.org/i/3586558, just give me the review here
 Review the merge requests waiting on me
 ```
 
+### Triage
+
+Lists the open issues other people filed on your GitHub repositories or drupal.org projects that nobody has looked at, checks each for duplicates, missing information and whether it is already fixed, and proposes a verdict and a reply. It applies only the ones you approve.
+
+An accepted issue becomes work for a fixer. On GitHub that means a new issue in your own words that references the report, because the Issue Fixer only works issues you wrote.
+
+```
+Run LoachBot Triage
+Triage the new issues on RobLoach/node-raylib
+Go through the untriaged issues on ai_ckeditor
+```
+
 ### Status
 
 Reads GitHub and drupal.org and reports whose move everything is: questions waiting on your answer, reviews waiting on you, and what is still queued for a fixer. Read-only.
@@ -160,6 +174,15 @@ Reads GitHub and drupal.org and reports whose move everything is: questions wait
 ```
 Run LoachBot Status
 What is LoachBot waiting on me for?
+```
+
+### Cleanup
+
+Finds what interrupted runs left on your machine — worktrees, their branches and fork remotes, DDEV projects, database containers — and removes it. Anything with uncommitted or unpushed work is kept and listed. Local only.
+
+```
+Run LoachBot Cleanup
+What worktrees has LoachBot left behind?
 ```
 
 ## Customization

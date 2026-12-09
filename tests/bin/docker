@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#
+# A fake `docker` for tests/run.sh: `docker ps` prints $FAKE/docker-ps (one container
+# name per line, nothing when the file is missing), and every call is logged to
+# $FAKE/calls and succeeds, so a test can assert on what was removed.
+
+echo "docker $*" >>"$FAKE/calls"
+if [ "${1:-}" = ps ] && [ -f "$FAKE/docker-ps" ]; then
+    cat "$FAKE/docker-ps"
+fi

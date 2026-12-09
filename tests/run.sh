@@ -13,7 +13,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export PATH="$ROOT/tests/bin:$PATH"
-chmod +x "$ROOT/tests/bin/gh" "$ROOT/tests/bin/glab"
+chmod +x "$ROOT/tests/bin/gh" "$ROOT/tests/bin/glab" "$ROOT/tests/bin/docker"
 
 TESTS=0
 FAILED=0
@@ -740,6 +740,159 @@ JSON
 run loachbot-status/scripts/gitlab-status.sh
 rc 5
 [ -z "$OUT" ] || broken "printed half a status"
+
+# ---------------------------------------------------------------------------------------
+# Cleanup: cleanup.sh, against real git repositories in a temporary directory
+# ---------------------------------------------------------------------------------------
+
+CLEANUP=loachbot-cleanup/scripts/cleanup.sh
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+
+# A base clone with four worktrees - pushed, unpushed, dirty and detached - plus a
+# leftover branch, a leftover remote, and a branch that is not a run's.
+debris() {
+    export LOACHBOT_PROJECTS_DIR="$FAKE/projects" LOACHBOT_CLEANUP_MIN_AGE=0
+    BASE="$FAKE/projects/o/r"
+    git init -q --bare -b main "$FAKE/origin.git"
+    git clone -q "$FAKE/origin.git" "$BASE" 2>/dev/null
+    git -C "$BASE" commit -q --allow-empty -m one
+    git -C "$BASE" push -q origin HEAD:main
+    git -C "$BASE" worktree add -q -b fix/issue-1 "$BASE.worktrees/issue-1" origin/main
+    git -C "$BASE.worktrees/issue-1" commit -q --allow-empty -m pushed
+    git -C "$BASE.worktrees/issue-1" push -q origin HEAD:refs/heads/fix/issue-1
+    git -C "$BASE" worktree add -q -b fix/issue-2 "$BASE.worktrees/issue-2" origin/main
+    git -C "$BASE.worktrees/issue-2" commit -q --allow-empty -m unpushed
+    git -C "$BASE" worktree add -q -b fix/issue-3 "$BASE.worktrees/issue-3" origin/main
+    echo stray >"$BASE.worktrees/issue-3/stray.txt"
+    git -C "$BASE" worktree add -q --detach "$BASE.worktrees/plan" origin/main
+    git -C "$BASE" branch -q mr-9 origin/main
+    git -C "$BASE" branch -q my-own-work origin/main
+    git -C "$BASE" remote add fork-mr-9 "$FAKE/origin.git"
+    git -C "$BASE" remote add fork-issue-2 "$FAKE/origin.git"
+    printf 'loachbot-db-issue-1\nloachbot-db-issue-2\n' >"$FAKE/docker-ps"
+}
+
+t "cleanup lists what is safe to remove and why the rest is kept, and removes nothing"
+debris
+run "$CLEANUP"
+rc 0
+out_has "remove	worktree	$BASE.worktrees/issue-1"
+out_has "keep	worktree	$BASE.worktrees/issue-2	$BASE	1 commit(s) on no remote"
+out_has "keep	worktree	$BASE.worktrees/issue-3	$BASE	uncommitted changes"
+out_has "remove	worktree	$BASE.worktrees/plan"
+out_has "remove	branch	mr-9"
+out_has "remove	remote	fork-mr-9"
+out_has "remove	container	loachbot-db-issue-1"
+out_has "keep	container	loachbot-db-issue-2"
+out_lacks "my-own-work"
+out_lacks "fork-issue-2"
+[ -d "$BASE.worktrees/issue-1" ] || broken "removed a worktree without --apply"
+never_called "docker rm"
+
+t "cleanup --apply removes only what it listed, and keeps unpushed and dirty work"
+debris
+run "$CLEANUP" --apply
+rc 0
+out_has "removed	worktree	$BASE.worktrees/issue-1"
+[ ! -d "$BASE.worktrees/issue-1" ] || broken "issue-1 worktree still there"
+[ ! -d "$BASE.worktrees/plan" ] || broken "plan worktree still there"
+[ -d "$BASE.worktrees/issue-2" ] || broken "removed a worktree with an unpushed commit"
+[ -f "$BASE.worktrees/issue-3/stray.txt" ] || broken "removed a worktree with uncommitted changes"
+BRANCHES=$(git -C "$BASE" for-each-ref --format='%(refname:short)' refs/heads | sort | tr '\n' ' ')
+[ "$BRANCHES" = "fix/issue-2 fix/issue-3 main my-own-work " ] || broken "branches left: $BRANCHES"
+[ "$(git -C "$BASE" remote | sort | tr '\n' ' ')" = "fork-issue-2 origin " ] || broken "wrong remotes left"
+called "docker rm -f loachbot-db-issue-1"
+never_called "docker rm -f loachbot-db-issue-2"
+
+t "cleanup keeps a worktree touched recently, since a run may be in it"
+debris
+LOACHBOT_CLEANUP_MIN_AGE=60 run "$CLEANUP"
+rc 0
+out_has "keep	worktree	$BASE.worktrees/issue-1	$BASE	touched in the last 60 minutes"
+out_lacks "remove	worktree"
+
+t "cleanup exits 6 with nothing left behind, and ignores a clone no run has used"
+export LOACHBOT_PROJECTS_DIR="$FAKE/projects"
+git init -q -b main "$FAKE/projects/o/mine"
+git -C "$FAKE/projects/o/mine" commit -q --allow-empty -m one
+git -C "$FAKE/projects/o/mine" branch -q issue-5
+run "$CLEANUP"
+rc 6
+
+# ---------------------------------------------------------------------------------------
+# Triage: github-untriaged.sh, gitlab-untriaged.sh
+# ---------------------------------------------------------------------------------------
+
+t "github-untriaged lists strangers' unassigned issues, not yours, PRs or ones passed over"
+gh_is user <<'JSON'
+{"login": "me"}
+JSON
+gh_is search/issues <<'JSON'
+{"total_count": 45, "items": [
+ {"number": 1, "title": "Crash on start", "html_url": "https://x/1", "comments": 2, "created_at": "2026-03-01T00:00:00Z",
+  "user": {"login": "ann"}, "assignees": [], "repository_url": "https://api.github.com/repos/o/r"},
+ {"number": 2, "title": "Mine", "html_url": "https://x/2", "comments": 0, "created_at": "2026-03-02T00:00:00Z",
+  "user": {"login": "me"}, "assignees": [], "repository_url": "https://api.github.com/repos/o/r"},
+ {"number": 3, "title": "A PR", "html_url": "https://x/3", "comments": 0, "created_at": "2026-03-03T00:00:00Z",
+  "user": {"login": "ann"}, "assignees": [], "pull_request": {}, "repository_url": "https://api.github.com/repos/o/r"},
+ {"number": 4, "title": "Taken", "html_url": "https://x/4", "comments": 0, "created_at": "2026-03-04T00:00:00Z",
+  "user": {"login": "ann"}, "assignees": [{"login": "me"}], "repository_url": "https://api.github.com/repos/o/r"},
+ {"number": 5, "title": "Seen", "html_url": "https://x/5", "comments": 0, "created_at": "2026-03-05T00:00:00Z",
+  "user": {"login": "bob"}, "assignees": [], "repository_url": "https://api.github.com/repos/O/R"}]}
+JSON
+run loachbot-triage/scripts/github-untriaged.sh "o/r#5"
+rc 0
+[ "$OUT" = "o/r#1	ann	2026-03-01	2	https://x/1	Crash on start" ] || broken "wrong list"
+err_has "showing the newest 30 of 45"
+called "is:issue is:open no:assignee archived:false -author:me -commenter:me user:me"
+
+t "github-untriaged exits 6 on an empty search and 5 on a failed one"
+gh_is user <<'JSON'
+{"login": "me"}
+JSON
+run loachbot-triage/scripts/github-untriaged.sh o/r
+rc 5
+gh_is search/issues <<'JSON'
+{"total_count": 0, "items": []}
+JSON
+run loachbot-triage/scripts/github-untriaged.sh o/r
+rc 6
+called "repo:o/r"
+
+UNTRIAGED='issues?state=opened&assignee_id=None&order_by=created_at&sort=desc&per_page=20'
+
+t "gitlab-untriaged leaves out issues with a state label, your own, and unreadable queues"
+gitlab_user
+glab_is 'projects?membership=true&min_access_level=40&simple=true&archived=false&per_page=100' <<'JSON'
+[{"path_with_namespace": "project/foo"}, {"path_with_namespace": "project/core_like"},
+ {"path_with_namespace": "issue/foo-123"}]
+JSON
+glab_is "projects/project%2Ffoo/$UNTRIAGED" <<'JSON'
+[{"title": "New report", "web_url": "https://g/1", "labels": ["category::bug"], "user_notes_count": 3,
+  "created_at": "2026-03-01T00:00:00Z", "author": {"username": "ann"}, "references": {"full": "project/foo#1"}},
+ {"title": "Accepted", "web_url": "https://g/2", "labels": ["state::accepted"], "user_notes_count": 0,
+  "created_at": "2026-03-02T00:00:00Z", "author": {"username": "ann"}, "references": {"full": "project/foo#2"}},
+ {"title": "Mine", "web_url": "https://g/3", "labels": [], "user_notes_count": 0,
+  "created_at": "2026-03-03T00:00:00Z", "author": {"username": "me"}, "references": {"full": "project/foo#3"}},
+ {"title": "Seen", "web_url": "https://g/4", "labels": [], "user_notes_count": 0,
+  "created_at": "2026-03-04T00:00:00Z", "author": {"username": "bob"}, "references": {"full": "project/foo#4"}}]
+JSON
+run loachbot-triage/scripts/gitlab-untriaged.sh "foo#4"
+rc 0
+[ "$OUT" = "project/foo#1	ann	2026-03-01	3	https://g/1	New report" ] || broken "wrong list"
+err_has "skipped project/core_like: its queue could not be read here"
+never_called "issue_2Ffoo-123"
+
+t "gitlab-untriaged exits 5 when no queue can be read, 6 when you maintain nothing"
+gitlab_user
+run loachbot-triage/scripts/gitlab-untriaged.sh foo
+rc 5
+glab_is 'projects?membership=true&min_access_level=40&simple=true&archived=false&per_page=100' <<'JSON'
+[]
+JSON
+run loachbot-triage/scripts/gitlab-untriaged.sh
+rc 6
+err_has "name one"
 
 verdict
 echo
