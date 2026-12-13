@@ -236,6 +236,9 @@ listing as an item to pass over.
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - **Nothing is posted, labelled, assigned or closed without the user approving that
   item.** "All" approves the list as shown, not a later one.
 - **One comment per issue per run**, and never a second question on an issue that

@@ -169,7 +169,7 @@ Go through the untriaged issues on ai_ckeditor
 
 ### Status
 
-Reads GitHub and drupal.org and reports whose move everything is: questions waiting on your answer, reviews waiting on you, and what is still queued for a fixer. Read-only.
+Reads GitHub and drupal.org and reports whose move everything is: questions waiting on your answer, reviews waiting on you, and what is still queued for a fixer. It also lists the most recent runs on this machine, from the run log. Read-only.
 
 ```
 Run LoachBot Status
@@ -189,6 +189,7 @@ What worktrees has LoachBot left behind?
 
 The skills bake in a few defaults, so feel free to bend them to your own workflow:
 
+- **Run log**: each fixer and review run appends one line (time, skill, outcome, link, what to do next) to `~/Projects/.loachbot/runs.tsv`.
 - **Clone location**: base clones go in `~/Projects/<owner>/<repo>` (`~/Projects/drupalcode/<project>` for GitLab), with throwaway worktrees beside them in `<base>.worktrees/`. Set `LOACHBOT_PROJECTS_DIR` to move them. The skills treat the base clone as theirs, so don't share it with your own working clone; they stop rather than discard unpushed work.
 - **Namespace and host**: the GitLab skills assume drupal.org's `project/` namespace at `git.drupalcode.org`. `LOACHBOT_GITLAB_NAMESPACE` and `LOACHBOT_GITLAB_HOST` override both.
 - **Waiting**: how long a script waits on CI or drupalbot is set by `LOACHBOT_*` variables, listed in that script's header.

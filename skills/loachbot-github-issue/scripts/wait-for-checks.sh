@@ -36,6 +36,10 @@
 # an agent's tool call is killed at 10 minutes, and a killed call hands back no exit code
 # at all. A long CI therefore takes several calls, each ending in 8.
 #
+# The last line of stdout is `report: <sentence>`, the verdict as the closing report
+# states it. The caller copies it rather than composing its own, so "passed" is never
+# said of a repository where nothing ran.
+#
 # Exit codes:
 #   0  Checks passed, or the repository has no CI at all. Soft-failed steps, if any, are
 #      listed first - passing here means the checks are green, not that nothing failed.
@@ -176,6 +180,7 @@ while [ "$ATTEMPT" -lt "$ATTEMPTS" ]; do
             EMPTY=$((EMPTY + 1))
             if [ "$EMPTY" -ge "$EMPTY_PROBES" ]; then
                 echo "no checks registered across $EMPTY_PROBES probes; treating as passing" >&2
+                echo "report: No checks registered, so nothing verified this change."
                 exit 0
             fi
         fi
@@ -224,4 +229,16 @@ fi
 
 # The human-readable table, for the caller to read; its exit code is not the verdict.
 gh pr checks "$NUMBER" --repo "$OWNER/$REPO" 2>&1
+case $STATUS in
+    0)
+        if [ -n "$SOFT" ]; then
+            echo "report: CI passed, with soft-failed steps: $(printf '%s\n' "$SOFT" | sed 's/^  //' | paste -sd ';' - | sed 's/;/; /g')."
+        else
+            echo "report: CI passed."
+        fi
+        ;;
+    1) echo "report: CI failed." ;;
+    7) echo "report: CI has a check cancelled or waiting on approval." ;;
+    *) echo "report: CI had not settled when the wait ended." ;;
+esac
 exit "$STATUS"

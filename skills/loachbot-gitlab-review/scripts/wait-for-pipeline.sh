@@ -36,6 +36,10 @@
 # worktree; a commit git cannot find there counts as configuring CI, which waits rather
 # than calling a missing pipeline "no CI".
 #
+# On 0, 1 and 2 the last line of stdout is `report: <sentence>`, the verdict as a
+# handback states it. The caller copies it rather than composing its own, so "green" is
+# never said of a pipeline with forgiven failures, or of a project with no CI.
+#
 # Exit codes:
 #   0  Every job passed, or the project has no CI at all - which is only believed when
 #      no [head-sha] was given, or that commit carries no CI configuration.
@@ -192,6 +196,7 @@ fi
 
 if [ -z "$PIPELINE_ID" ]; then
     echo "no pipeline attached to !$IID after $NO_PIPELINE_PROBES probes: treating the project as having no CI"
+    echo "report: The project has no CI, so nothing has verified this."
     exit 0
 fi
 
@@ -252,7 +257,10 @@ echo "pipeline $PIPELINE_ID in project $PIPELINE_PROJECT reports $STATUS; per-jo
 printf '%s' "$LATEST" | jq -r '.[] | "  \(.name): \(.status)"' | sort
 
 if [ -z "$FAILED" ]; then
-    [ "$STATUS" != success ] || exit 0
+    if [ "$STATUS" = success ]; then
+        echo "report: The pipeline is green."
+        exit 0
+    fi
     echo "pipeline $PIPELINE_ID is $STATUS, yet no job in it failed: a blocking manual" \
         "job, a canceled run or a downstream pipeline this cannot read; not passing" >&2
     exit 7
@@ -267,9 +275,26 @@ BUDGET=$((CEILING_SECONDS - SECONDS))
 CMP_OUT=$(LOACHBOT_COMPARE_BUDGET=$BUDGET \
     bash "$HERE/compare-to-target.sh" "$PROJECT" "$IID") || CMP=$?
 printf '%s\n' "$CMP_OUT"
+
+# <heading prefix>: the job names listed under that heading of the comparison, as "a, b".
+jobs_under() {
+    awk -v head="$1" 'index($0, head) == 1 {on = 1; next} /^[^ ]/ || /^$/ {on = 0} on && /^  [^ ]/' <<<"$CMP_OUT" |
+        sed -e 's/^  //' -e 's/ job=.*//' | paste -sd ',' - | sed 's/,/, /g'
+}
+
 case $CMP in
-    0) grep -q '^pre-existing' <<<"$CMP_OUT" && exit 2 ;;
-    1 | 6) exit 1 ;;
+    0)
+        if grep -q '^pre-existing' <<<"$CMP_OUT"; then
+            ON=$(sed -n 's/^pre-existing (also failing on \(.*\)):$/\1/p' <<<"$CMP_OUT")
+            echo "report: The pipeline is green except $(jobs_under pre-existing), which also fail on $ON."
+            exit 2
+        fi
+        ;;
+    1 | 6)
+        echo "report: The pipeline has new failures: $(jobs_under new:)."
+        exit 1
+        ;;
 esac
 printf 'could not compare with the target branch; every failure counts\n\nnew:\n%s\n' "$FAILED"
+echo "report: The pipeline has new failures: $(printf '%s\n' "$FAILED" | sed -e 's/^  //' -e 's/: .*//' | paste -sd ',' - | sed 's/,/, /g')."
 exit 1

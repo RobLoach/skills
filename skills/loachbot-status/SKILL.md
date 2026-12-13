@@ -47,6 +47,13 @@ bash <this skill's directory>/scripts/gitlab-status.sh
   the message from stderr.
 - **6** - nothing is open on drupal.org. Say so in one line.
 
+```bash
+bash <this skill's directory>/scripts/recent-runs.sh
+```
+
+- **0** - the last 20 runs on this machine, newest first: time (UTC), skill, how it ended, link, and what the run said to do next.
+- **6** - no run has been logged here. Leave the group out.
+
 ## Step 2: Report
 
 Group by whose move it is, not by service, and put your moves first. Leave out any
@@ -63,6 +70,9 @@ heading with nothing under it. Every item is a link.
 
 **Waiting on somebody else**
 - <link> - <title>
+
+**Recent runs**
+- <date> <skill> <outcome>: <link> - <next>
 
 **Not checked**: <service>, and why
 ```
@@ -89,8 +99,11 @@ only `queued` items are left.
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - **Read-only.** No comment, label, title, assignment, reaction or push, not even to
   un-park an item the user has clearly answered.
-- **Do not start another skill**, and do not open items one by one: the two scripts are
+- **Do not start another skill**, and do not open items one by one: the three scripts are
   the whole budget.
 - **Never report a service you could not read as empty.**

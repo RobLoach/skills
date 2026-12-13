@@ -37,17 +37,31 @@ Sub-agents start empty, so every prompt carries the absolute path to work in, th
 <!-- SHARED: closing-lines -->
 ## How a run ends
 
-Every run ends on exactly one of these lines:
+Say one line at each milestone as it happens, with its link: the pick, each push, a Pull Request or merge request opened, each wait on CI ("Waiting on CI, 2 of 3"). An interrupted run then still shows where it stood.
 
-> Done: \<link\>
->
-> Parked: \<link\> — \<the question asked\>
->
-> Stopped: \<link\> — \<why, and what picks it up again\>
->
-> Nothing to do
+End on one report in this shape, leaving out any line with nothing to say:
 
-Under a Parked or Stopped line, say where the work stands: what is pushed, what is not, and the one thing the user can do to move it. Under any of the four, list what the pick passed over that is waiting on the user, each with its link: a parking question is posted as the user, so nothing else notifies them of it.
+> \<Done: link | Parked: link — the question asked | Stopped: link — why\>
+>
+> Next: \<the one thing the user does now\>
+>
+> Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
+>
+> Verified: \<the `report:` line the CI wait printed, verbatim\>
+>
+> \<this skill's own lines, from its report step\>
+>
+> Also waiting on you: \<n\> items the pick passed over; `loachbot-status` lists them.
+
+A run with nothing to pick ends on "Nothing to do" and that last line. Name a passed-over item, with its link, only when this session parked it: the rest are the count.
+
+Then record the run. `<skill>` is this skill's name, and the note is the `Next` line:
+
+```bash
+bash <this skill's directory>/scripts/log-run.sh <skill> <done|parked|stopped|nothing> <link> <<'EOF'
+<the Next line>
+EOF
+```
 <!-- /SHARED: closing-lines -->
 
 <!-- SHARED: parking -->
@@ -87,10 +101,10 @@ Each trailing `<owner>/<repo>#<number>` names an item to pass over: one this ses
 bash <this skill's directory>/scripts/pick-issue.sh [<owner>/<repo>] [<owner>/<repo>#<number>...]
 ```
 
-It takes issues somebody has commented on first, most recently updated first, then untouched ones oldest first: a plan is worked in the order it was filed, and a comment pulls an issue forward. Every `skipped` line on stderr says why an issue was passed over (parked with no answer, blocked by an open issue, no longer yours); keep them for the closing report.
+It takes issues somebody has commented on first, most recently updated first, then untouched ones oldest first: a plan is worked in the order it was filed, and a comment pulls an issue forward. Every `skipped` line on stderr says why an issue was passed over (parked with no answer, blocked by an open issue, no longer yours); count them for the closing report.
 
 - **0** → picked: `repo=`, `number=`, `url=` and `title=`. With `parked=true` the `replies:` below them, yours only, are clarification for Step 2; lift the park ([Parking](#parking)).
-- **6** → nothing to pick. End on "Nothing to do", with the `skipped` lines that wait on the user.
+- **6** → nothing to pick. End on "Nothing to do".
 - **5** → the search or the logged-in user could not be read (stderr has `gh`'s message). Report it and stop.
 
 Report the pick to the user immediately:
@@ -162,9 +176,9 @@ bash <this skill's directory>/scripts/wait-for-checks.sh <owner> <repo> <pr-numb
 ```
 
 <!-- SHARED: github-wait-for-checks -->
-Run it with a 10-minute tool timeout (600000 ms): it ends within `LOACHBOT_CHECKS_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code.
+Run it with a 10-minute tool timeout (600000 ms): it ends within `LOACHBOT_CHECKS_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code. Its last line, `report: …`, is the verdict for the closing report: copy it, never compose your own.
 
-- **0** → passed, or no CI. Read its stderr for the closing report: `no checks registered` means nothing verified this change, and `soft-failed steps` lists steps that failed under `continue-on-error` while their check stayed green. Fix a soft-failed step only if this change caused it. Continue.
+- **0** → passed, or no CI; the `report:` line says which. Stderr lists steps that failed under `continue-on-error` while their check stayed green: fix one only if this change caused it. Continue.
 - **8** → still pending, or status unreadable (stderr says which), when the call ended. Run it again; after three runs, end the run as Stopped with the pending checks and the PR URL, leaving the item as it is; a later run picks it up.
 - **1** → a check failed. Get the run id from `gh pr checks <pr-number> --repo <owner>/<repo> --json name,state,link`, read `gh run view <run-id> --repo <owner>/<repo> --log-failed`, fix and push as above. At most two attempts, and never finish the run while red; if still red or it needs human judgment, [park](#parking) it, naming the failing checks.
 - **7** → nothing failed, but a check was cancelled or is waiting on approval (action required); there is no log to fix. Once per run, re-run each such run (id from the same `link`) with `gh run rerun <run-id> --repo <owner>/<repo>` and wait again. If it returns 7 again, end the run as Stopped with the checks and the PR URL, leaving the item as it is.
@@ -192,25 +206,17 @@ A run that ends Parked or Stopped stays assigned, and runs only the teardown.
 
 ### 5. Report
 
-End per [How a run ends](#how-a-run-ends). A finished run says what it did and what is left:
+End per [How a run ends](#how-a-run-ends). `Done` links the Pull Request, and `Next` is to review it: for changes, comment inline and set it back to Draft. This skill's own lines:
 
-> Done: https://github.com/<owner>/<repo>/pull/<pr-number>
+> Issue: \<link\>
 >
-> Issue: https://github.com/<owner>/<repo>/issues/<number>
->
-> \<one or two sentences: what changed, and how it was verified\>
->
-> CI: \<passed | no checks registered, so nothing verified this | passed, with soft-failed steps: …\>
->
-> **Over to you:**
-> - [ ] Review the Pull Request; for changes, comment inline and set it back to Draft
-> - \<one line per thing you noticed and deliberately left out of scope\>
-> - \<one line per item the pick passed over that is waiting on you\>
-
-List only what is outstanding; only the first item appears every run.
+> Left out: \<one line per thing you noticed and deliberately left out of scope\>
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - One issue per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Never comment except to ask for clarification; when the task is unclear, [park](#parking) it.
 - Run all git operations for an issue inside its worktree; never `git checkout` or commit in the base clone, which stays on the default branch.

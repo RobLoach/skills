@@ -234,6 +234,9 @@ Report, in plan order, each filed issue's URL or drafted body. Do not list unapp
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - Write nothing to drupal.org except the issues the user explicitly approved, plus a `/do:label` note when filing dropped their labels: no other comments or `/do:` commands, no labels on existing items, no branches, no merge requests, no code edits.
 - Never file into a queue you could not check for duplicates without saying so first.
 <!-- SHARED: ai-disclosure -->

@@ -40,17 +40,31 @@ Sub-agents start empty, so every prompt carries the absolute path to work in, th
 <!-- SHARED: closing-lines -->
 ## How a run ends
 
-Every run ends on exactly one of these lines:
+Say one line at each milestone as it happens, with its link: the pick, each push, a Pull Request or merge request opened, each wait on CI ("Waiting on CI, 2 of 3"). An interrupted run then still shows where it stood.
 
-> Done: \<link\>
->
-> Parked: \<link\> — \<the question asked\>
->
-> Stopped: \<link\> — \<why, and what picks it up again\>
->
-> Nothing to do
+End on one report in this shape, leaving out any line with nothing to say:
 
-Under a Parked or Stopped line, say where the work stands: what is pushed, what is not, and the one thing the user can do to move it. Under any of the four, list what the pick passed over that is waiting on the user, each with its link: a parking question is posted as the user, so nothing else notifies them of it.
+> \<Done: link | Parked: link — the question asked | Stopped: link — why\>
+>
+> Next: \<the one thing the user does now\>
+>
+> Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
+>
+> Verified: \<the `report:` line the CI wait printed, verbatim\>
+>
+> \<this skill's own lines, from its report step\>
+>
+> Also waiting on you: \<n\> items the pick passed over; `loachbot-status` lists them.
+
+A run with nothing to pick ends on "Nothing to do" and that last line. Name a passed-over item, with its link, only when this session parked it: the rest are the count.
+
+Then record the run. `<skill>` is this skill's name, and the note is the `Next` line:
+
+```bash
+bash <this skill's directory>/scripts/log-run.sh <skill> <done|parked|stopped|nothing> <link> <<'EOF'
+<the Next line>
+EOF
+```
 <!-- /SHARED: closing-lines -->
 
 <!-- SHARED: drupal-gotchas -->
@@ -84,10 +98,10 @@ bash <this skill's directory>/scripts/pick-mr.sh [<project>] [<project>!<iid>...
 ```
 
 - **0** → picked; read it below.
-- **6** → nothing needs work: no open merge requests, none failing or conflicting, or every candidate passed over. End on "Nothing to do", with the `skipped` lines that wait on the user.
+- **6** → nothing needs work: no open merge requests, none failing or conflicting, or every candidate passed over. End on "Nothing to do".
 - **5** → the search could not be read. Report it and stop.
 
-Every `skipped` line on stderr says why a merge request was passed over; keep them for the closing report. Then read the pick:
+Every `skipped` line on stderr says why a merge request was passed over; count them for the closing report. Then read the pick:
 
 ```bash
 jq -r '"\(.ref) by \(.author) mine=\(.mine) draft=\(.draft) parked=\(.parked)",
@@ -176,13 +190,13 @@ bash <this skill's directory>/scripts/wait-for-pipeline.sh <project> <iid> "$(gi
 ```
 
 <!-- SHARED: gitlab-wait-for-pipeline -->
-Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code.
+Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code. Its last line, `report: …`, is the verdict for the handback and the closing report: copy it, never compose your own.
 
 Act on its exit code:
 
-- **0** → every job passed, or the commit configures no CI. Its output says which: with "treating the project as having no CI", nothing verified the change, so say that wherever "the pipeline is green" would be said. Continue.
+- **0** → every job passed, or the commit configures no CI; the `report:` line says which. Continue.
 - **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating as Sub-agents says, with the worktree path and the proving command, then push and wait again; at most two attempts. `+` lines are a log diff with numbers masked: a lead, not a verdict. A job failing on both branches whose logs could not be compared is listed here too, since it cannot be proven pre-existing.
-- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); name them as pre-existing wherever "the pipeline is green" would be said.
+- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); the `report:` line names them.
 - **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Unknown is not passing: stop here, and report it with the URL.
 - **8** → still running, or no pipeline has appeared yet, when the call ended. Run it again; after three runs, stop here, and report the pending jobs with the URL.
 
@@ -259,7 +273,7 @@ EOF
 )"
 ```
 
-The pipeline line says what Step 4 found, never more: "The pipeline is green.", "The pipeline is green except <jobs>, which also fail on <target-branch>.", or "The project has no CI, so nothing has verified this."
+`<the pipeline line>` is the `report:` sentence Step 4's wait printed, verbatim.
 
 Confirm drupalbot acted, with a 10-minute tool timeout (it waits up to 8 minutes):
 
@@ -285,24 +299,17 @@ bash <this skill's directory>/scripts/teardown-worktree.sh <worktree-path>
 
 ### 7. Report
 
-End per [How a run ends](#how-a-run-ends). A finished run says what it did to the merge request and where the issue stands:
+End per [How a run ends](#how-a-run-ends). `Done` links the merge request. `Next` is the first of these that applies: resolve the open review threads, each linked, or have `loachbot-gitlab-review` apply the findings you pick, then set needs review; set *Needs review* by hand, for a drupal.org-only issue; nothing, it is handed back and waits on a reviewer. This skill's own lines:
 
-> Done: https://git.drupalcode.org/\<namespace\>/\<project\>/-/merge_requests/\<iid\>
->
 > Issue: \<its `url`\> — \<handed back at needs review | not handed back: why\>
 >
-> - Rebase: \<onto `<target-branch>`, which it was N commits behind | conflicts resolved in …, and why each resolution is right\>
-> - Fixed: \<one line per job, and what was wrong\>
-> - Left alone: \<jobs that also fail on the target branch\>
-> - Pipeline: \<the pipeline line\>
-> - \<whose it is, when not yours; that it is still a draft, when it is\>
+> Rebase: \<onto `<target-branch>`, which it was N commits behind | conflicts resolved in …, and why each resolution is right\>
 >
-> **Over to you:**
-> - \<the open review threads, each with its link: resolve them, or ask `loachbot-gitlab-review` to apply the findings you pick, then set needs review\>
-> - \<set *Needs review* by hand, for a drupal.org-only issue\>
-> - \<one line per item the pick passed over that is waiting on you\>
-
-List only what applies.
+> Fixed: \<one line per job, and what was wrong\>
+>
+> Left alone: \<jobs that also fail on the target branch\>
+>
+> \<whose it is, when not yours; that it is still a draft, when it is\>
 
 ## Porting a merge request
 
@@ -310,6 +317,9 @@ For "a new merge request doing what !\<iid\> does, but targeting \<branch\>", or
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - One merge request per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Push to the merge request's `fork-mr-<iid>` remote, never `upstream`. A `--force-with-lease` against a SHA you noted is the only acceptable force.
 - Never push a rebase that fixed nothing, unless the user asked for that merge request or for a rebase.

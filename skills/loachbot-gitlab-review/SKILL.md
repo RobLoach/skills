@@ -254,6 +254,8 @@ Reply with the same shape as the summary note, so a review reads the same wherev
 
 > \<verdict\>: https://git.drupalcode.org/\<namespace\>/\<project\>/-/merge_requests/\<iid\> — \<n\> blocking, \<n\> suggestions, reviewed at \<short head sha\>
 >
+> Next: \<the one thing the user does now: pick the findings worth fixing, or nothing blocks\>
+>
 > \<the numbered findings, blocking first, each with `path:line` and the fix\>
 >
 > Pipeline: \<what Step 5 found\>
@@ -265,10 +267,19 @@ Reply with the same shape as the summary note, so a review reads the same wherev
 > - \<threads stay open until resolved, and `loachbot-gitlab-mr` will not hand the issue back while any are\>
 > - \<anything that could not be checked: the issue, a file too large to read, the pipeline\>
 
-List only what applies.
+List only what applies. Then record the run, with the `Next` line as the note (`nothing` when there was none to review):
+
+```bash
+bash <this skill's directory>/scripts/log-run.sh loachbot-gitlab-review <done|nothing> <link> <<'EOF'
+<the Next line>
+EOF
+```
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - Review exactly one merge request per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Read-only against git unless Step 8 is requested: never clone, check out, push, rebase or merge; everything goes through the API, so it may run alongside any other LoachBot run.
 <!-- SHARED: one-run-per-clone -->

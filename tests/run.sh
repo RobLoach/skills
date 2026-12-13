@@ -279,6 +279,7 @@ JSON
 run "$WAIT" o r 7 "$SHA_A"
 rc 0
 err_has "nothing has changed for"
+[ "$(printf '%s\n' "$OUT" | tail -n 1)" = "report: CI passed." ] || broken "last line is not the report"
 
 t "wait-for-checks exits 1 on a failed check"
 checks_are <<'JSON'
@@ -286,6 +287,7 @@ checks_are <<'JSON'
 JSON
 run "$WAIT" o r 7 "$SHA_A"
 rc 1
+out_has "report: CI failed."
 
 t "wait-for-checks exits 7 for a check waiting on approval, not 1"
 checks_are <<'JSON'
@@ -1325,6 +1327,40 @@ out_has "pushed=$(git -C "$WT" rev-parse HEAD)"
 [ "$(git -C "$FAKE/fork.git" rev-parse 5-fix)" = "$(git -C "$WT" rev-parse HEAD)" ] || broken "not pushed"
 
 # ---------------------------------------------------------------------------------------
+# The run log: log-run.sh, recent-runs.sh
+# ---------------------------------------------------------------------------------------
+
+LOG_RUN=loachbot-github-issue/scripts/log-run.sh
+RECENT=loachbot-status/scripts/recent-runs.sh
+
+t "log-run appends one flattened line per run, and recent-runs prints them newest first"
+export LOACHBOT_PROJECTS_DIR="$FAKE/projects"
+run "$RECENT"
+rc 6
+printf 'Review the PR\nthen\tmerge\n' >"$FAKE/note"
+bash "$ROOT/skills/$LOG_RUN" loachbot-github-issue 'done' https://x/1 <"$FAKE/note" >/dev/null 2>&1 || broken "log-run failed"
+# shellcheck disable=SC2016  # the backticks and the dollar are the note, kept literal
+bash "$ROOT/skills/$LOG_RUN" loachbot-github-pr parked https://x/2 <<<'Answer `which` $branch' >/dev/null 2>&1 || broken "log-run failed"
+[ "$(wc -l <"$FAKE/projects/.loachbot/runs.tsv")" -eq 2 ] || broken "not two lines"
+run "$RECENT"
+rc 0
+# shellcheck disable=SC2016
+line_has 1 'loachbot-github-pr	parked	https://x/2	Answer `which` $branch'
+line_has 2 "loachbot-github-issue	done	https://x/1	Review the PR then merge"
+run "$RECENT" 1
+rc 0
+out_lacks "https://x/1"
+
+t "log-run never fails a run over a log it cannot write, but refuses an unknown outcome"
+export LOACHBOT_PROJECTS_DIR="$FAKE/file"
+: >"$FAKE/file"
+run "$LOG_RUN" loachbot-github-issue stopped https://x/1 </dev/null
+rc 0
+err_has "could not write"
+run "$LOG_RUN" loachbot-github-issue finished https://x/1 </dev/null
+rc 64
+
+# ---------------------------------------------------------------------------------------
 # Triage: github-untriaged.sh, gitlab-untriaged.sh
 # ---------------------------------------------------------------------------------------
 
@@ -1674,6 +1710,7 @@ rc 0
 out_has "pipeline 9 in project 77 reports success"
 out_has "phpunit: success"
 out_lacks "failing jobs"
+[ "$(printf '%s\n' "$OUT" | tail -n 1)" = "report: The pipeline is green." ] || broken "last line is not the report"
 never_called "scope=finished"
 
 t "wait-for-pipeline believes no CI only after several probes, and never for a pushed commit"
@@ -1683,6 +1720,7 @@ JSON
 run "$WAIT_PIPELINE" mod 7
 rc 0
 out_has "treating the project as having no CI"
+out_has "report: The project has no CI, so nothing has verified this."
 [ "$(grep -c "$PIPELINE_MR" "$FAKE/calls")" -eq 2 ] || broken "did not probe twice"
 LOACHBOT_PIPELINE_TIMEOUT=0 run "$WAIT_PIPELINE" mod 7 "$SHA_A"
 rc 8
@@ -1773,6 +1811,7 @@ out_has "pipeline 9 in project 77 reports success"
 out_has "cspell: failed (allow_failure) job=12"
 out_has "new:"
 out_has "cspell job=12 project=77 (passes on 1.x)"
+[ "$(printf '%s\n' "$OUT" | tail -n 1)" = "report: The pipeline has new failures: cspell." ] || broken "last line is not the report"
 
 t "wait-for-pipeline exits 2 when the only failure is one 1.x already has, log for log"
 red_on_both
@@ -1781,6 +1820,7 @@ rc 2
 out_has "phpstan: failed (allow_failure) job=11"
 out_has "pre-existing (also failing on 1.x):"
 out_lacks "new:"
+[ "$(printf '%s\n' "$OUT" | tail -n 1)" = "report: The pipeline is green except phpstan, which also fail on 1.x." ] || broken "last line is not the report"
 
 t "wait-for-pipeline skips the log diffs once its ceiling is spent, proving no failure old"
 red_on_both

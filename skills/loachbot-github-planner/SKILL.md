@@ -179,6 +179,9 @@ Report each created issue URL in plan order. Leave the rest unfiled, and do not 
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - Write nothing but the issues the user approved in Step 6: never push, open PRs, comment on or close existing issues, or edit the project's code. Locally, nothing beyond Step 2's worktree.
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.

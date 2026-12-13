@@ -40,17 +40,31 @@ Sub-agents start empty, so every prompt carries the absolute path to work in, th
 <!-- SHARED: closing-lines -->
 ## How a run ends
 
-Every run ends on exactly one of these lines:
+Say one line at each milestone as it happens, with its link: the pick, each push, a Pull Request or merge request opened, each wait on CI ("Waiting on CI, 2 of 3"). An interrupted run then still shows where it stood.
 
-> Done: \<link\>
->
-> Parked: \<link\> — \<the question asked\>
->
-> Stopped: \<link\> — \<why, and what picks it up again\>
->
-> Nothing to do
+End on one report in this shape, leaving out any line with nothing to say:
 
-Under a Parked or Stopped line, say where the work stands: what is pushed, what is not, and the one thing the user can do to move it. Under any of the four, list what the pick passed over that is waiting on the user, each with its link: a parking question is posted as the user, so nothing else notifies them of it.
+> \<Done: link | Parked: link — the question asked | Stopped: link — why\>
+>
+> Next: \<the one thing the user does now\>
+>
+> Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
+>
+> Verified: \<the `report:` line the CI wait printed, verbatim\>
+>
+> \<this skill's own lines, from its report step\>
+>
+> Also waiting on you: \<n\> items the pick passed over; `loachbot-status` lists them.
+
+A run with nothing to pick ends on "Nothing to do" and that last line. Name a passed-over item, with its link, only when this session parked it: the rest are the count.
+
+Then record the run. `<skill>` is this skill's name, and the note is the `Next` line:
+
+```bash
+bash <this skill's directory>/scripts/log-run.sh <skill> <done|parked|stopped|nothing> <link> <<'EOF'
+<the Next line>
+EOF
+```
 <!-- /SHARED: closing-lines -->
 
 <!-- SHARED: drupal-gotchas -->
@@ -85,10 +99,10 @@ bash <this skill's directory>/scripts/find-issues.sh <project> <issue-iid>
 bash <this skill's directory>/scripts/find-issues.sh [<project>] [<project>#<iid>...]
 ```
 
-Every `skipped` line on stderr says why an issue was passed over (an open merge request; blocked by an open issue; parked with no answer); keep them for the closing report.
+Every `skipped` line on stderr says why an issue was passed over (an open merge request; blocked by an open issue; parked with no answer); count them for the closing report.
 
 - **0** → picked: `kind=`, `project=`, `iid=`, `url=` and `title=` (the order and the state allowlist are in the script's header).
-- **6** → nothing to pick up. End on "Nothing to do", with the `skipped` lines that wait on the user.
+- **6** → nothing to pick up. End on "Nothing to do".
 - **5** → the search could not be read. Report it and stop.
 
 `kind=resume` is an earlier run's claim with no merge request yet: **skip Step 2** for it.
@@ -250,13 +264,13 @@ bash <this skill's directory>/scripts/wait-for-pipeline.sh <project> <mr-iid> "$
 ```
 
 <!-- SHARED: gitlab-wait-for-pipeline -->
-Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code.
+Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code. Its last line, `report: …`, is the verdict for the handback and the closing report: copy it, never compose your own.
 
 Act on its exit code:
 
-- **0** → every job passed, or the commit configures no CI. Its output says which: with "treating the project as having no CI", nothing verified the change, so say that wherever "the pipeline is green" would be said. Continue.
+- **0** → every job passed, or the commit configures no CI; the `report:` line says which. Continue.
 - **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating as Sub-agents says, with the worktree path and the proving command, then push and wait again; at most two attempts. `+` lines are a log diff with numbers masked: a lead, not a verdict. A job failing on both branches whose logs could not be compared is listed here too, since it cannot be proven pre-existing.
-- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); name them as pre-existing wherever "the pipeline is green" would be said.
+- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); the `report:` line names them.
 - **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Unknown is not passing: stop here, and report it with the URL.
 - **8** → still running, or no pipeline has appeared yet, when the call ended. Run it again; after three runs, stop here, and report the pending jobs with the URL.
 
@@ -315,7 +329,7 @@ EOF
 )"
 ```
 
-Name the approach and what you were unsure of; "Implemented the fix" tells a reviewer nothing. The pipeline line says what Step 7 found, never more: "The pipeline is green.", "The pipeline is green except <jobs>, which also fail on <target-branch>.", or "The project has no CI, so nothing has verified this."
+Name the approach and what you were unsure of; "Implemented the fix" tells a reviewer nothing. `<the pipeline line>` is the `report:` sentence Step 7's wait printed, verbatim.
 
 Confirm drupalbot acted, with a 10-minute tool timeout (it waits up to 8 minutes):
 
@@ -341,25 +355,21 @@ bash <this skill's directory>/scripts/teardown-worktree.sh <worktree-path>
 
 ### 10. Tell the user what is left
 
-End per [How a run ends](#how-a-run-ends). A finished run replies (not on the issue) with the links, the posted summary, and a human todo list. Credit is always on it: there is no `/do:` or API for it.
+End per [How a run ends](#how-a-run-ends), in chat, not on the issue. `Done` links the merge request. `Next` is to review it, since nobody else has looked at it yet, and to record your contribution for credit from the issue's "Issue tools" links: there is no `/do:` or API for credit. This skill's own lines:
 
-> Done: https://git.drupalcode.org/\<namespace\>/\<project\>/-/merge_requests/\<mr-iid\>
+> Issue: \<link\>
 >
-> Issue: https://git.drupalcode.org/\<namespace\>/\<project\>/-/work_items/\<issue-iid\>
+> Posted: \<the summary you posted on the issue\>
 >
-> \<the summary you posted on the issue, pipeline line included\>
+> Left out: \<one line per thing you noticed and deliberately left out of scope\>
 >
-> **Over to you:**
-> - [ ] Record your contribution for credit, from the issue's "Issue tools" links
-> - [ ] Review the merge request — nobody else has looked at it yet
-> - \<one line per thing you noticed and deliberately left out of scope\>
-> - \<the backport question, if Step 3 raised one\>
-> - \<one line per item the pick passed over that is waiting on you\>
-
-List only what is outstanding; only the first two appear every run.
+> Backport: \<the question, if Step 3 raised one\>
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - One issue per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Push to the issue's `fork-issue-<issue-iid>` remote, never to `upstream`, and never with a force other than a `--force-with-lease` against a SHA you noted.
 - Never rewrite or revert another contributor's commits; a conflict with their work is a Step 8 park.

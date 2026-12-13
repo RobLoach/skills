@@ -70,6 +70,9 @@ stopped.
 
 ## Rules
 
+<!-- SHARED: plain-report -->
+- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
+<!-- /SHARED: plain-report -->
 - **Remove only through the script.** Never `rm -rf` a worktree, `git branch -D` or
   `git worktree remove --force` by hand to get past a `keep` or a `failed`: the script's
   refusal is the safeguard.
