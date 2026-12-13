@@ -60,7 +60,9 @@ Nothing moves without you, and none of the skills merges, approves, or sets `sta
 
 2. Install every skill with `gh`:
    ```bash
-   gh skills install robloach/skills --scope user --agent claude-code --all
+   for skill in $(gh api repos/robloach/skills/contents/skills --jq '.[].name'); do
+       gh skills install robloach/skills "$skill" --scope user --agent claude-code --force
+   done
    ```
    Swap `--agent` for your agent (`gh skills install --help` lists them). `gh skills` is in preview, so check `--help` if the flags have changed. Or copy each `skills/<name>/` folder into your agent's skills directory, such as `~/.claude/skills/`.
 
@@ -68,7 +70,7 @@ Nothing moves without you, and none of the skills merges, approves, or sets `sta
 
 Each skill also answers to its own name as a slash command — `/loachbot-github-planner`, `/loachbot-github-issue`, `/loachbot-github-pr`, `/loachbot-gitlab-planner`, `/loachbot-gitlab-issue`, `/loachbot-gitlab-mr`, `/loachbot-gitlab-review`, `/loachbot-triage`, `/loachbot-status`, `/loachbot-cleanup` — on agents that support them.
 
-To update them later: `gh skills update --all`.
+To update them later: `gh skills update --all`. An update leaves behind a script that was renamed upstream; the skill no longer calls it, so it is harmless.
 
 ## Skills
 
