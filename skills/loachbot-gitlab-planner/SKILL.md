@@ -37,6 +37,37 @@ Delegate what is more than a look: reading across several files, or a change tha
 Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
 <!-- /SHARED: sub-agents -->
 
+<!-- SHARED: plan-findings -->
+## Findings
+
+A plan is only as good as what was read to make it. A summary of the README, the layout and the log yields what could be said of any project: add tests, write docs, tidy CI. Items worth filing come from findings: something specific that was traced, run or counted.
+
+### Investigate
+
+Launch one sub-agent per lens that applies, together, per [Sub-agents](#sub-agents). Each is told to hunt, not to summarize, and gets the orientation so it does not spend its run rediscovering the layout:
+
+- **Paths.** Follow the two or three things the project exists to do from entry point to result, through the code. Report where input goes unchecked, an error is swallowed, a branch cannot be reached, state is left half-written, or two callers disagree about a contract.
+- **Promises.** Hold what the README, docs, help text, config schema and changelog say against what the code does: options documented but never read, behaviour that changed under unchanged docs, examples that no longer run.
+- **Demand.** Read what other people asked for: the most-reacted and most-discussed open items, questions that keep recurring, requests closed without a fix, what outside contributions tried to add.
+- **History.** Files fixed again and again, reverts, commits and merged changes that promise a follow-up nobody filed, and `TODO`, `FIXME`, `HACK` and skipped tests with their age from `git blame`.
+- **Drift.** Dependencies, runtimes and platform APIs the code actually calls that are deprecated, end-of-life or a major version behind, with the call sites an upgrade breaks.
+- **Run it.** Where the project builds and tests with its own documented command and needs no services, run that inside the worktree and report failures, warnings and skipped tests. Otherwise read the newest default-branch CI run job by job.
+
+Every finding comes back as: where (`path:line`, a commit, an item number), what happens, what should happen instead, who meets it, and how it was established (ran, traced or only read). A description of the code is not a finding, and neither is "no tests for X" without the failure such a test would catch.
+
+### The bar
+
+A finding becomes a plan item only when all of these hold:
+
+- **Verified.** A finding is a claim. Open the cited lines yourself, or re-run the command, before it counts: sub-agents report bugs that the caller one frame up already handles.
+- **A consequence is named.** Who hits it, doing what, and what they get. If that sentence cannot be written, cut it.
+- **Specific to this project.** An item that would read the same filed against another repository is cut, unless it is tied to a failure that happened here.
+- **Not deliberate.** Check `git blame`, the commit message, the docs and closed items for a decision to have it this way.
+- **Survives a refuter.** Hand the surviving candidates, and nothing else of your reasoning, to one fresh sub-agent told to refute each: not real, already handled, deliberate, or already tracked. Cut what it refutes, and narrow what it narrows.
+
+There is no minimum. Two verified items are a better plan than eight plausible ones; when few survive, present those and say which lenses were run and came back empty. Give each item a confidence: **high** when reproduced, **medium** when traced through the code, **low** when inferred, and say so when presenting it.
+<!-- /SHARED: plan-findings -->
+
 ## How drupal.org differs
 
 - **The queue is in one of two places.** Most contrib queues migrated into GitLab as *work items* at `/-/work_items/<iid>`. Drupal core and a few others (`eck`) stayed on drupal.org, which has no API to file against. Step 3 settles which.
@@ -110,30 +141,37 @@ If `archived: true`, raise it before going further.
 
 ### 4. Get acquainted with the project
 
-Fan the reads out across concurrent sub-agents per [Sub-agents](#sub-agents) and plan from their summaries, keeping file contents out of the main thread. Beyond the obvious (README, `src/`, tests, recent log on each branch in `branches`), look for:
+Orientation first, cheap and in the main thread or one sub-agent: the README, the `.info.yml`, the layout of `src/` and `tests/`, and the recent log on each branch in `branches`.
 
-- Config changes without a `hook_update_N` or `*.post_update.php`, and config keys missing from `config/schema`.
-- Test types Drupal expects (`tests/src/Unit`, `Kernel`, `Functional`, `FunctionalJavascript`) missing for a critical path.
+Then investigate, per [Findings](#findings): one sub-agent per lens, each given `<worktree-path>`, the orientation and `<tmp>/plan-context.json`. The plan is built from what they find, not from the orientation. What each lens means on drupal.org:
 
-Three drupal.org-specific sources of well-scoped issues:
-
-- **Core compatibility.** `core_version_requirement` against the current and next Drupal major, plus `@deprecated` usage; not installing on the next major is the biggest risk.
-- **Forgiven CI jobs that are red.** Read the newest default-branch pipeline job by job (`allow_failure: true` hides them); each red one is a ready-made issue.
+- **Paths.** Also config changes without a `hook_update_N` or `*.post_update.php`, config keys missing from `config/schema`, and routes or plugins whose access check and cacheability metadata do not match what they render.
+- **Promises.** The project page, `README`, `hook_help` and `*.api.php` against the code.
+- **Demand.** `open_issues` holds no vote or comment counts, so read the most wanted:
+    ```bash
+    glab api --hostname "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}" \
+        "projects/<namespace>%2F<project>/issues?state=opened&order_by=popularity&sort=desc&per_page=20" |
+        jq -r '.[] | "#\(.iid) +\(.upvotes) notes=\(.user_notes_count) @\(.author.username) \(.title)"'
+    ```
+    On a `"drupal.org"` queue, use `drupalorg` instead. Open merge requests from other people that stalled are demand too.
+- **History.** As written, per supported branch: a fix on one branch missing from another is a finding.
+- **Drift.** `core_version_requirement` against the current and next Drupal major, plus `@deprecated` usage; not installing on the next major is the biggest risk.
+- **Run it.** A Drupal test run needs a site, so read the newest default-branch pipeline job by job instead (`allow_failure: true` hides red ones); each red forgiven job is a finding with its log as evidence. Test types Drupal expects (`tests/src/Unit`, `Kernel`, `Functional`, `FunctionalJavascript`) count only when a named critical path has none.
 - **Release hygiene.** A default branch far ahead of the newest of `tags` is unreleased work, a plan item of its own.
+
+If the user named a focus (a release, a branch, a kind of work), point the lenses at it and say so in Step 5.
 
 ### 5. Establish goals and current state
 
-Summarize for the user:
+Show one line per lens run in Step 4 with how many findings it returned, then summarize:
 
-```
-Project: <machine name and human title>
-Goal: <what the project does, and for whom>
-Status: <where it stands today. Supported branches and the newest release, active workstreams from the queue and the open merge requests, the biggest gaps or risks between now and its goals>
-```
+- **Project:** <machine name and human title>
+- **Goal:** <what the project does, and for whom>
+- **Status:** <where it stands today. Supported branches and the newest release, active workstreams from the queue and the open merge requests, the biggest gaps or risks between now and its goals>
 
 ### 6. Build the plan
 
-Aim for **3-10** issues that move the project toward its goals, each one coherent unit of work (split epics), with a title under 70 characters, a category, a priority justified by Step 5, an effort and impact, and a branch from `branches`. "The default branch" is an answer, not a default: name why when it is another.
+Build candidates from Step 4's findings, at most **10**, and put each through [the bar](#the-bar). Several findings with one root cause are one item. Each is one coherent unit of work (split epics), with a title under 70 characters, a category, a priority justified by Step 5, an effort, impact and confidence, and a branch from `branches`. "The default branch" is an answer, not a default: name why when it is another.
 
 Check each candidate against `open_issues`, `recently_closed` and `open_merge_requests`, and when `capped` or `read_errors` names one of them, search:
 
@@ -150,26 +188,28 @@ Drop any candidate an existing item, open or closed as fixed, or an open merge r
 Present the plan as a numbered list, highest return on investment first, one entry per item:
 
 ```
-<n>. <Title>  [<branch> · <category> · <priority> · effort <S/M/L> · impact <L/M/H>]
-    <one line: what is wrong or missing, and where>
+<n>. <Title>  [<branch> · <category> · <priority> · effort <S/M/L> · impact <L/M/H> · confidence <L/M/H>]
+    <one line: what happens and who meets it>
+    <one line: the evidence, as `path:line`, a job's result or an issue number>
     <one line: why now, against the goals in Step 5>
     <"Blocked by <n>", when it depends on another item>
 ```
 
-After it, list **Already covered**: each candidate dropped in Step 6 with the issue or merge request that covers it, so the user sees the idea was considered and where it lives. Then ask which issues to file. Do **not** file anything without explicit approval.
+After it, list **Already covered**: each candidate dropped in Step 6 with the issue or merge request that covers it, so the user sees the idea was considered and where it lives. Then one line, `Cut: <n> unverified, <n> refuted, <n> deliberate`, so the size of the plan is not mistaken for the size of the search. Then ask which issues to file. Do **not** file anything without explicit approval.
 
-Make each approved issue self-contained: carry Step 4's grounding (paths, line references, commits, links), Step 5's reason, and each dependency on an issue filed earlier in this run on a line of its own, as `Blocked by #3615838`. `loachbot-gitlab-issue` reads that line and leaves the issue alone until the other is closed. Include facts from memory or notes only if fit for a public queue: no client or personal details, credentials or internal URLs.
+Make each approved issue self-contained: carry Step 4's evidence (paths, line references, commits, links, the job or command that shows it), Step 5's reason, and each dependency on an issue filed earlier in this run on a line of its own, as `Blocked by #3615838`. `loachbot-gitlab-issue` reads that line and leaves the issue alone until the other is closed. Include facts from memory or notes only if fit for a public queue: no client or personal details, credentials or internal URLs.
 
-Write the title and the body to files, the body using drupal.org's issue summary headings and ending with `AI-Generated: Yes`:
+Write each approved item into `<tmp>/plan/`, numbered in plan order from 1 with no gaps: `<n>.title`, `<n>.md` and, when it has any, `<n>.labels` with one label per line. The body uses drupal.org's issue summary headings; write a dependency as `Blocked by item <m>` on a line of its own, since the issue number does not exist yet:
 
 ```bash
-cat > <tmp>/planned-title.txt <<'EOF'
+mkdir -p <tmp>/plan
+cat > <tmp>/plan/<n>.title <<'EOF'
 <title>
 EOF
-cat > <tmp>/planned-issue.md <<'EOF'
+cat > <tmp>/plan/<n>.md <<'EOF'
 ### Problem/Motivation
 
-<what is wrong or missing, with file references, and why it matters for the project's goals>
+<what happens, what should, and who meets it, with file and line references; how it was established; why it matters for the project's goals>
 
 ### Proposed resolution
 
@@ -183,40 +223,32 @@ cat > <tmp>/planned-issue.md <<'EOF'
 
 <how we would know it is done>
 
+Blocked by item <m>
+
 AI-Generated: Yes
 EOF
-```
-
-Before the first filing, confirm where it lands:
-
-```bash
-glab api --hostname "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}" "projects/<namespace>%2F<project>" | jq -r '.web_url'
-```
-
-It must print the project the user approved the plan for; anything else, or nothing, means the wrong host, namespace or name: stop and file nothing.
-
-File in plan order, so later issues can reference earlier ones by number and so they are worked in that order: `loachbot-gitlab-issue` takes untouched issues oldest first.
-
-```bash
-glab api --hostname "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}" -X POST "projects/<namespace>%2F<project>/issues" \
-    -f "title=$(cat <tmp>/planned-title.txt)" \
-    -f "labels=<comma-separated labels>" \
-    -F "description=@<tmp>/planned-issue.md" |
-    jq -r '"\(.web_url) iid=\(.iid) labels=\(.labels | join(","))"'
-```
-
-GitLab silently drops labels a non-member may not set, so check the `labels=` it echoes. Apply any missing ones through drupalbot, one verbatim `/do:` line each. Post these notes once every issue is filed, in **reverse** plan order: a note makes an issue "commented on", which `loachbot-gitlab-issue` takes most recently updated first, so the plan's first item has to be noted last.
-
-```bash
-glab issue note <new-iid> -R "${LOACHBOT_GITLAB_HOST:-git.drupalcode.org}/<namespace>/<project>" -m "$(cat <<'EOF'
-/do:label ~"category::bug"
-/do:label ~"priority::normal"
+cat > <tmp>/plan/<n>.labels <<'EOF'
+<category label>
+<priority label>
 EOF
-)"
 ```
 
-- **Labels only from Step 3's `labels` list**, for category and priority. An undefined label is created on filing, a near-duplicate spelling in the queue; omit rather than guess. Never a `state::` label: triage is the maintainers', and `loachbot-gitlab-issue` already treats an issue with no `state::` label as ready.
+- **Labels only from Step 3's `labels` list**, for category and priority; omit rather than guess. Never a `state::` label: triage is the maintainers', and `loachbot-gitlab-issue` already treats an issue with no `state::` label as ready.
 - **No assignee.** A claim is a `/do:assign me` comment; pre-assigning claims work you have not started.
+
+Then file the whole plan in one call. The script creates the issues in plan order, turns each `Blocked by item <m>` into the real number, and asks drupalbot for any label GitLab dropped, in reverse plan order so the plan's first item is still worked first:
+
+```bash
+bash <this skill's directory>/scripts/file-plan.sh <project> <tmp>/plan
+echo "file-plan.sh exited $?"
+```
+
+On **0**, stdout has one `<n> <url> iid=<iid> labels=<kept>` line per item, and stderr opens with `filing into <url>` and a `skipped label` line for each label left out; relay those.
+
+- **1** → a create or a label note failed; stderr names it. Report the items stdout lists as filed. For a failed create, look at the queue for the item before running the script again: it may have landed, and a second run files whatever has no `<n>.filed`. A failed label note is never retried: tell the user which labels to set by hand.
+- **3** → the plan directory is malformed (a gap in the numbering, an empty title or body, a `Blocked by item` that is not earlier). Nothing was posted; fix the files and run it again.
+- **5** → the project or its labels could not be read. Nothing was posted; report it and stop.
+- **6** → the queue is on drupal.org, not GitLab. Nothing was posted; hand the plan over as below.
 
 When Step 3 reported `issue_queue: "drupal.org"`, there is nothing to POST to. Hand the approved issues to the user as ready-to-paste summaries and point them at the form:
 
@@ -245,4 +277,4 @@ Report, in plan order, each filed issue's URL or drafted body. Do not list unapp
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.
 <!-- /SHARED: one-run-per-clone -->
-- Prefer specificity over volume: five sharp issues beat ten vague ones. Ground each in something concrete (a file path, a commit, a red-but-forgiven CI job, a missing test); no generic items like "add more tests".
+- Every item passed [the bar](#the-bar): verified, with a named consequence, specific to this project. No generic items like "add more tests", and no padding to reach a count.

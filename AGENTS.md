@@ -98,8 +98,8 @@ down here rather than left to be rediscovered:
   with a warning.
 - **A write with an order, a lease or a guard is a script's job.** Parking (`park.sh`,
   `park-mr.sh`), pushing and opening a Pull Request or merge request (`push-fix.sh`,
-  `push-pr.sh`, `push-fork.sh`, `open-mr.sh`) and removing a worktree
-  (`teardown-worktree.sh`) each
+  `push-pr.sh`, `push-fork.sh`, `open-mr.sh`), filing a plan (`file-plan.sh`) and removing
+  a worktree (`teardown-worktree.sh`) each
   have a step that must come first or a read that must not fail open. Written out as a
   `bash` block, that logic is retyped by the agent every run and tested by nobody.
   `teardown-worktree.sh` is the only thing that removes a run's worktree, at the end of

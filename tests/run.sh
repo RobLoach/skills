@@ -2159,6 +2159,130 @@ err_has "cannot read the authenticated user"
 never_called "-X POST"
 never_called "-X PUT"
 
+# ---------------------------------------------------------------------------------------
+# GitLab: file-plan.sh
+# ---------------------------------------------------------------------------------------
+FILE_PLAN=loachbot-gitlab-planner/scripts/file-plan.sh
+PLAN_ISSUES='POST.projects/project%2Ffoo/issues'
+
+plan_basics() {
+    glab_is "projects/project%2Ffoo" <<'JSON'
+{"id": 10, "path_with_namespace": "project/foo", "issues_enabled": true, "web_url": "https://git.example/project/foo"}
+JSON
+    glab_is "projects/project%2Ffoo/labels?per_page=100" <<'JSON'
+[{"name": "category::bug"}, {"name": "priority::normal"}]
+JSON
+    mkdir -p "$FAKE/plan"
+    echo "First" >"$FAKE/plan/1.title"
+    printf 'One.\n\nAI-Generated: Yes\n' >"$FAKE/plan/1.md"
+    printf 'category::bug\npriority::normal\n' >"$FAKE/plan/1.labels"
+    echo "Second" >"$FAKE/plan/2.title"
+    printf 'Two.\n\nBlocked by item 1\n' >"$FAKE/plan/2.md"
+    printf 'category::bug\nstate::active\ncategory::bugs\n' >"$FAKE/plan/2.labels"
+}
+
+t "file-plan files in plan order, numbers the blockers, and notes dropped labels in reverse"
+plan_basics
+glab_is "$PLAN_ISSUES.1" <<'JSON'
+{"iid": 11, "web_url": "https://git.example/project/foo/-/issues/11", "labels": []}
+JSON
+glab_is "$PLAN_ISSUES.2" <<'JSON'
+{"iid": 12, "web_url": "https://git.example/project/foo/-/issues/12", "labels": []}
+JSON
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 0
+line_has 1 "1 https://git.example/project/foo/-/issues/11 iid=11"
+line_has 2 "2 https://git.example/project/foo/-/issues/12 iid=12"
+err_has "filing into https://git.example/project/foo"
+called "-f title=First -f labels=category::bug,priority::normal"
+called "-f title=Second -f labels=category::bug -F"
+err_has "skipped label 2 state::active"
+err_has "skipped label 2 category::bugs: the project does not define it"
+grep -qx 'Blocked by #11' "$FAKE/plan/2.sent.md" || broken "blocker was not numbered"
+grep -qx 'AI-Generated: Yes' "$FAKE/plan/2.sent.md" || broken "disclosure was not added"
+[ "$(grep -c 'AI-Generated: Yes' "$FAKE/plan/1.sent.md")" -eq 1 ] || broken "disclosure was doubled"
+[ "$(grep -n 'glab issue note' "$FAKE/calls" | sed -n '1p' | grep -c 'note 12 ')" -eq 1 ] ||
+    broken "the last item was not noted first"
+called 'glab issue note 11 -R git.drupalcode.org/project/foo -m /do:label ~"category::bug"'
+
+t "file-plan posts no note when GitLab kept the labels"
+plan_basics
+glab_is "$PLAN_ISSUES" <<'JSON'
+{"iid": 11, "web_url": "u", "labels": ["category::bug", "priority::normal"]}
+JSON
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 0
+never_called "glab issue note"
+
+t "file-plan stops at a failed create, notes nothing, and a second run files only the rest"
+plan_basics
+glab_is "$PLAN_ISSUES.1" <<'JSON'
+{"iid": 11, "web_url": "u11", "labels": []}
+JSON
+glab_is "$PLAN_ISSUES.2" <<'JSON'
+{"message": "500"}
+JSON
+glab_is "$PLAN_ISSUES.3" <<'JSON'
+{"iid": 12, "web_url": "u12", "labels": ["category::bug"]}
+JSON
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 1
+out_has "1 u11 iid=11"
+err_has "creating item 2 failed"
+never_called "glab issue note"
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 0
+line_has 2 "2 u12 iid=12"
+[ "$(grep -c -- '-f title=First' "$FAKE/calls")" -eq 1 ] || broken "item 1 was filed twice"
+called "glab issue note 11 "
+never_called "glab issue note 12 "
+
+t "file-plan exits 1 when a label note fails, and never posts it again"
+plan_basics
+glab_is "$PLAN_ISSUES" <<'JSON'
+{"iid": 11, "web_url": "u", "labels": ["category::bug"]}
+JSON
+rm "$FAKE/plan"/2.*
+: >"$FAKE/glab/issue.fail"
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 1
+err_has "missing priority::normal"
+rm "$FAKE/glab/issue.fail"
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 0
+[ "$(grep -c 'glab issue note' "$FAKE/calls")" -eq 1 ] || broken "the note was posted again"
+
+t "file-plan exits 3 and posts nothing for a blocker that is not earlier, or a gap"
+plan_basics
+printf 'One.\n\nBlocked by item 2\n' >"$FAKE/plan/1.md"
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 3
+err_has "blocked by item 2"
+printf 'One.\n' >"$FAKE/plan/1.md"
+echo "Fourth" >"$FAKE/plan/4.title"
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 3
+err_has "without gaps"
+never_called "-X POST"
+
+t "file-plan exits 5 for an unreadable project or labels, and 6 for a drupal.org queue"
+plan_basics
+rm "$FAKE/glab/$(key "projects/project%2Ffoo/labels?per_page=100").json"
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 5
+err_has "cannot read the labels"
+glab_is "projects/project%2Ffoo" <<'JSON'
+{"id": 10, "path_with_namespace": "project/foo", "issues_enabled": false, "web_url": "u"}
+JSON
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 6
+glab_is "projects/project%2Ffoo" <<'JSON'
+{"id": 10, "path_with_namespace": "project/renamed", "issues_enabled": true, "web_url": "u"}
+JSON
+run "$FILE_PLAN" foo "$FAKE/plan"
+rc 5
+never_called "-X POST"
+
 verdict
 echo
 if [ "$FAILED" -ne 0 ]; then
