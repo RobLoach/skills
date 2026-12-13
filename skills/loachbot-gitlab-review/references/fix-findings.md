@@ -14,36 +14,49 @@ Its stderr carries `remote=fork-mr-<iid>` (`<fork-remote>`, the merge request's 
 
 - **3** → the rebase conflicted and was aborted. Leave it to `loachbot-gitlab-mr`; report it and stop.
 - **7** → the branch lives in the project itself, not a fork, so pushing would rewrite the canonical repository. Report it and stop.
-- **4** → another live worktree (named on stderr) has the branch. Remove it only if it is a LoachBot worktree under `<project>.worktrees/` and `git -C <stale-path> status --short` prints nothing: `git worktree remove <stale-path>`, then `git worktree prune`, and rerun. Otherwise it may hold somebody's uncommitted work: report it and stop.
+- **4** → another live worktree has the branch, or an earlier run's worktree or branch holds commits on no remote; stderr names it. Report it and stop, never removing it by hand: it may be the only copy of somebody's work. `loachbot-cleanup` clears what is safe to lose.
 - Any other non-zero → stderr names what failed. Report it and stop.
 
 Fix only the findings the user picked, by their review number. One commit per finding when asked, each message written to a file and committed with `git -C <worktree-path> commit -F <tmp>/commit-message.txt`, as `Issue #<issue-ref>: <the finding, briefly>`. Then push and wait for every job, forgiven ones included.
 
 <!-- SHARED: gitlab-push -->
-Push to the fork, leased against the `remote_sha=` setup printed, not the remote-tracking ref: a fetch since then would move that onto somebody else's push to the shared fork, and the force would overwrite it. An empty `<remote-sha>` leases "must not exist yet".
-
 ```bash
-git -C <worktree-path> push --force-with-lease="refs/heads/<fork-branch>:<remote-sha>" \
-    <fork-remote> "HEAD:refs/heads/<fork-branch>" &&
-    echo "pushed=$(git -C <worktree-path> rev-parse HEAD)"
+bash <this skill's directory>/scripts/push-fork.sh <worktree-path> <fork-remote> <fork-branch> <remote-sha>
 ```
 
-`<fork-remote>` is the `remote=` setup printed. Each later push in this run (a CI fix) uses the same command with `<remote-sha>` replaced by the last `pushed=` value, so it is leased against your own push. If the lease is refused, somebody else pushed since: end as Stopped and say so, never fetch and retry; the next run builds on their work.
+`<fork-remote>`, `<fork-branch>` and `<remote-sha>` are the `remote=`, `fork_branch=` and `remote_sha=` setup printed; leave `<remote-sha>` off when it was empty. The push is forced but leased against that SHA, so somebody else's push to the shared fork since then is refused, not overwritten. Each later push in this run (a CI fix) replaces `<remote-sha>` with the last `pushed=` value.
+
+- **0** → pushed. Note `pushed=`.
+- **3** → somebody else pushed since. Stop and say so, never fetch and retry; the next run builds on their work.
+- **7** → `<fork-remote>` is not a fork remote of this clone, and nothing was pushed. Report it and stop.
+- Any other non-zero → git's message is on stderr. Report it and stop.
 <!-- /SHARED: gitlab-push -->
 
 ```bash
 bash <this skill's directory>/scripts/wait-for-pipeline.sh <project> <iid> "$(git -C <worktree-path> rev-parse HEAD)"
 ```
 
-Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes).
+<!-- SHARED: gitlab-wait-for-pipeline -->
+Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPELINE_TIMEOUT` (7 minutes) and ends, comparison included, within `LOACHBOT_PIPELINE_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code.
 
-- **0** → every job passed, or the commit configures no CI. Continue.
-- **1** → `new:` lists what the fixes broke. Fix it and push again; after two attempts, report the failing jobs and stop without resolving threads.
-- **2** → only failures the target branch already has. Fix nothing; name them in the report.
-- **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Report it with the URL and stop.
-- **8** → still running, or no pipeline has appeared yet. Run it again; after three runs, report the pending jobs and stop.
+Act on its exit code:
 
-Read a failing job's log with Step 5's `job-log.sh`, from the pipeline project the wait prints.
+- **0** → every job passed, or the commit configures no CI. Its output says which: with "treating the project as having no CI", nothing verified the change, so say that wherever "the pipeline is green" would be said. Continue.
+- **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating as Sub-agents says, with the worktree path and the proving command, then push and wait again; at most two attempts. `+` lines are a log diff with numbers masked: a lead, not a verdict. A job failing on both branches whose logs could not be compared is listed here too, since it cannot be proven pre-existing.
+- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); name them as pre-existing wherever "the pipeline is green" would be said.
+- **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Unknown is not passing: stop here, and report it with the URL.
+- **8** → still running, or no pipeline has appeared yet, when the call ended. Run it again; after three runs, stop here, and report the pending jobs with the URL.
+
+Read a failing job's log before guessing from its name, from the pipeline project the wait prints (it may be the parent, not the fork):
+
+```bash
+bash <this skill's directory>/scripts/job-log.sh <pipeline-project> <job-id>
+```
+
+Exit **7** means the wrong project or job id: check both. Then reproduce it locally before pushing a guess.
+<!-- /SHARED: gitlab-wait-for-pipeline -->
+
+After two failed attempts, or after **7** or **8**, report the failing or pending jobs and stop without resolving threads.
 
 Once pushed and green, reply on and resolve each fixed finding's thread, passing the commit that fixed it:
 

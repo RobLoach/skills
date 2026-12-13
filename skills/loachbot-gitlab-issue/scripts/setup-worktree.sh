@@ -23,6 +23,9 @@
 # run and a push would land on the wrong fork.
 #
 # The worktree is recreated every run; the pushed fork branch is the source of truth.
+# An earlier run's worktree is removed through teardown-worktree.sh, the same check a
+# run ends on, so one whose commits are on no remote is reported, never deleted: an
+# interrupted run's unpushed fix exists nowhere else.
 # Only the path goes to stdout. remote=, fork_branch=, target_branch=, resumed= and
 # remote_sha= go to stderr as soon as they are known, so exits 3 and 5 carry them too: in
 # issue mode the fork branch is a guess otherwise. rebased= (false: left unrebased
@@ -37,8 +40,9 @@
 #   0  Ready. stdout is the worktree path.
 #   3  The rebase onto the target branch conflicted. It has been aborted and the
 #      worktree left in place; park rather than working here.
-#   4  The branch is checked out by another, still-live worktree, named on stderr. It
-#      may hold somebody's uncommitted work, so this never removes it.
+#   4  The branch is checked out by another, still-live worktree, or an earlier run's
+#      worktree or branch holds commits on no remote. Stderr names it. It may be the
+#      only copy of somebody's work, so this never removes it.
 #   5  issue only: the branch carries other contributors' commits, named on stderr, and
 #      conflicts with the target branch. Rebasing would rewrite their work, so nothing
 #      was rebased; park.
@@ -76,6 +80,7 @@ IID=$3
 BRANCH=$MODE-$IID
 FORK_REMOTE=fork-$BRANCH
 BASE=${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}/drupalcode/$PROJECT
+HERE=$(cd "$(dirname "$0")" && pwd)
 WT=$BASE.worktrees/$BRANCH
 
 api() { glab api --hostname "$HOST" "$@" 2>/dev/null; }
@@ -114,6 +119,32 @@ if [ ! -d "$BASE/.git" ]; then
 fi
 
 cd "$BASE"
+
+# Before the fork remote is touched: the teardown judges by the remote-tracking refs the
+# earlier run left, and removes that run's remote along with its worktree.
+if [ -d "$WT" ]; then
+    if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then
+        TEARDOWN=0
+        bash "$HERE/teardown-worktree.sh" "$WT" || TEARDOWN=$?
+        case $TEARDOWN in
+            0) ;;
+            7) exit 4 ;;
+            *) die "cannot remove the earlier worktree $WT" ;;
+        esac
+    else
+        # A directory git no longer knows as a worktree holds no commits of its own.
+        rm -rf "$WT"
+    fi
+fi
+git worktree prune
+if git show-ref --verify -q "refs/heads/$BRANCH" &&
+    ! git worktree list --porcelain | grep -qxF "branch refs/heads/$BRANCH"; then
+    AHEAD=$(git rev-list --count "refs/heads/$BRANCH" --not --remotes)
+    if [ "$AHEAD" -ne 0 ]; then
+        echo "branch $BRANCH has $AHEAD commit(s) on no remote, and no worktree"
+        exit 4
+    fi
+fi
 
 # A clone made by hand may only have `origin`; add `upstream` beside it, not over it.
 # Asked first rather than inferred from a failed set-url, which also fails on a locked
@@ -195,10 +226,6 @@ if [ "$MODE" = issue ] && [ "$RESUMED" = true ]; then
     fi
 fi
 
-if [ -d "$WT" ]; then
-    git worktree remove "$WT" --force || rm -rf "$WT"
-fi
-git worktree prune
 # May legitimately not exist on a first run.
 git branch -D "$BRANCH" >/dev/null 2>&1 || true
 

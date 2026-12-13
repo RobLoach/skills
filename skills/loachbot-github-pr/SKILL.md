@@ -115,22 +115,15 @@ What the comments refer to in the code is read in Step 4, once Step 3 has made a
 
 ### 3. Check out the Pull Request in a dedicated worktree
 
-Find where the PR's head can be pushed. Not from the checkout's tracking config: for a fork PR without maintainer edits, `gh pr checkout` tracks `refs/pull/<number>/head`, which cannot be pushed to.
+Check that the PR's head can be pushed to, before any clone:
 
 ```bash
-gh api user --jq '"me=\(.login)"'
-# Same-repository heads push to origin; a fork's to its URL. A deleted fork has no
-# headRepository, so push_url comes back empty.
-gh pr view <number> --repo <owner>/<repo> \
-    --json headRepositoryOwner,headRepository,headRefName,maintainerCanModify,isCrossRepository \
-    --jq '"cross=\(.isCrossRepository) can_modify=\(.maintainerCanModify) head_owner=\(.headRepositoryOwner.login)",
-          "push_url=\(if .isCrossRepository | not then "origin"
-                      elif .headRepository then "https://github.com/\(.headRepositoryOwner.login)/\(.headRepository.name).git"
-                      else "" end)",
-          "push_ref=refs/heads/\(.headRefName)"'
+bash <this skill's directory>/scripts/push-pr.sh <owner> <repo> <number> --check
 ```
 
-Note `push_url=` as `<push-url>` and `push_ref=` as `<push-ref>`. If `push_url` is empty (the fork is gone), or `cross=true` with `can_modify=false` and `head_owner` is not `me`, nothing here can push to the PR. [Park](#parking) it without a worktree, asking the fork's owner to enable "Allow edits by maintainers" (or restore the fork); parking keeps the next run from picking it again.
+- **0** → it can. Continue.
+- **7** → nothing here can push to the PR: its fork is gone, or it is somebody else's and does not allow maintainer edits (stderr says which). [Park](#parking) it without a worktree, asking the fork's owner to enable "Allow edits by maintainers" (or restore the fork); parking keeps the next run from picking it again.
+- **5**, or any other non-zero → the PR or the logged-in user could not be read. Report it and stop.
 
 ```bash
 bash <this skill's directory>/scripts/setup-github-worktree.sh <owner> <repo> pr <number>
@@ -139,7 +132,7 @@ echo "setup-github-worktree.sh exited $?"
 
 On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path>`.
 
-- **4** → another worktree (named on stderr) has the PR branch checked out, possibly the user's own, or the base clone's copy of the branch has commits not on origin (stderr gives the count). Report it and stop; never remove it, reset or delete the branch, or force-switch branches across worktrees.
+- **4** → another worktree has the PR branch checked out, possibly the user's own, or an earlier run's worktree or branch holds commits on no remote; stderr names it, with the count. Report it and stop; never remove it, reset or delete the branch, or force-switch branches across worktrees.
 <!-- SHARED: github-worktree-exit-9 -->
 - **5** → the base clone's `origin` is not `<owner>/<repo>` (stderr shows the URL), e.g. the user's clone of a fork. Report it and stop; never re-point or rename the user's remotes.
 - **9** → a submodule could not be fetched (stderr names it); the worktree is still usable. If the work does not touch that submodule, continue without it. Otherwise [park](#parking) it, naming the submodule.
@@ -150,26 +143,23 @@ On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path
 
 Address every comment from Step 2, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the proving command; independent comments can run side by side. Keep a note per comment of how it ended (the commit that handled it, why no change was needed, or why it is left for the user): Step 7 reports it.
 
-Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Commit and push to the PR head from Step 3:
+Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Then stage, and let the script commit and push to the PR's head:
 
 ```bash
 cat > <tmp>/commit-message.txt <<'EOF'
 <one-line message>
 EOF
-cd <worktree-path> || exit 1
-git add <paths>
-# Skip the empty commit when no code changed.
-if ! git diff --cached --quiet; then
-    git commit -F <tmp>/commit-message.txt
-    # Anything but a branch (a pull ref, a tag) is not the PR's head.
-    case "<push-ref>" in
-        refs/heads/*) git push "<push-url>" "HEAD:<push-ref>" && echo "pushed=$(git rev-parse HEAD)" ;;
-        *) echo "refusing to push to <push-ref>: not a branch" >&2; exit 1 ;;
-    esac
-fi
+git -C <worktree-path> add <paths>
+bash <this skill's directory>/scripts/push-pr.sh <owner> <repo> <number> <worktree-path> <tmp>/commit-message.txt
 ```
 
-A comment asking to fix conflicts means rebase, never merge: note the PR head first (`gh pr view <number> --repo <owner>/<repo> --json headRefOid --jq .headRefOid`), then in the worktree `git fetch origin` and `git rebase origin/<base>`, where `<base>` is `gh pr view <number> --repo <owner>/<repo> --json baseRefName --jq .baseRefName`. Push with `git push --force-with-lease="<push-ref>:<noted head>" "<push-url>" "HEAD:<push-ref>"`, after the same `refs/heads/` check: a plain push is refused after a rebase, and the noted head, unlike `origin/<branch>` that a fetch moves, makes a human's push since then refuse the lease rather than be overwritten. If it is refused, report it and stop; never fetch and retry. Regenerate conflicting generated or built files with the project's build rather than hand-merging them. If a conflict needs judgment, `git rebase --abort` and leave the comment unreacted.
+- **0** → pushed. Note `pushed=` for Step 6.
+- **6** → nothing was staged and nothing is new: no code changed. Continue.
+- **3** → the PR's head moved: somebody else pushed. Report it and stop; never fetch and retry.
+- **5** or **7** → as in Step 3: report it and stop.
+- Any other non-zero → git's message is on stderr. Report it and stop.
+
+A comment asking to fix conflicts means rebase, never merge: note the PR head first (`gh pr view <number> --repo <owner>/<repo> --json headRefOid --jq .headRefOid`), then in the worktree `git fetch origin` and `git rebase origin/<base>`, where `<base>` is `gh pr view <number> --repo <owner>/<repo> --json baseRefName --jq .baseRefName`. Push with the same call, adding the noted head as a last argument: it forces, leased against that head, so a human's push since then is refused rather than overwritten. Regenerate conflicting generated or built files with the project's build rather than hand-merging them. If a conflict needs judgment, `git rebase --abort` and leave the comment unreacted.
 
 A comment asking for a change in another repository (e.g. an upstream library) gets its own PR there. Work in a new worktree off that repo's base clone `<other-owner>/<other-repo>` under the projects directory (cloned if missing); never in a local clone with uncommitted work. Open the PR, link it in a reply to the comment ending with the hidden `<!-- loachbot:reply -->` marker (the reply is posted as you, so without it a later run reads it as new feedback), react 🚀 and remove that worktree; do not wait on its CI.
 
@@ -223,7 +213,7 @@ bash <this skill's directory>/scripts/teardown-worktree.sh <worktree-path>
 - Any other non-zero → stderr names the git command that failed. Report it; remove nothing by hand.
 <!-- /SHARED: teardown -->
 
-When `<push-url>` is not `origin`, add the last `pushed=` value as a second argument: git keeps no record of a push to a fork's URL, so without it the worktree reads as unpushed and is kept.
+Add the last `pushed=` value as a second argument, when the run pushed: git keeps no record of a push to a fork's URL, so without it that worktree reads as unpushed and is kept.
 
 A run that ends Parked or Stopped leaves the PR a draft, and runs only the teardown.
 
@@ -251,7 +241,7 @@ List only what is outstanding; only the first item appears every run.
 - One Pull Request per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Never post comments except the single [parking](#parking) question and a reply linking a PR opened in another repository (Step 4); otherwise only react, rename, and update the PR title or body to match the work (Step 4).
 - Run all git operations for a PR inside its worktree; never `git checkout`, `gh pr checkout` or commit in the base clone, which stays on the default branch.
-- Push only to the PR's head, `<push-ref>` under `refs/heads/`; force only after a rebase, leased against the head you noted.
+- Push only through `push-pr.sh`, which pushes to the PR's head alone; force only after a rebase, leased against the head you noted.
 <!-- SHARED: worktree-cleanup -->
 - Tear the worktree down when the run ends, however it ends, after stopping anything the run started for testing (a DDEV project, a container). Only through `teardown-worktree.sh`, never by hand: what it keeps holds commits that were never pushed.
 <!-- /SHARED: worktree-cleanup -->

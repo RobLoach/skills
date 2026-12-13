@@ -23,23 +23,20 @@ git worktree add -b port-<iid>-<branch> "$WT" upstream/<branch> &&
 The printed `WT=` is `<port-worktree-path>`. Resolve conflicts by Step 3's rule: mechanical only, else ask per Step 5. Then push a new branch and open the merge request **on the fork** (`source_project_id=` from Step 1's pick), targeting the project. The title is the original's, read from the pick, not retyped:
 
 ```bash
-git -C <port-worktree-path> push -u fork-mr-<iid> "HEAD:refs/heads/<issue-ref>-<branch>" &&
-    echo "pushed=$(git -C <port-worktree-path> rev-parse HEAD)"
-printf 'Port of !%s to %s.\n\nAI-Generated: Yes\n' <iid> <branch> > <tmp>/mr-description.md
-TITLE=$(jq -r '.title' <tmp>/mr.json) || exit 1
-TARGET_ID=$(glab api --hostname git.drupalcode.org "projects/<namespace>%2F<project>" | jq -r '.id // empty')
-if [[ $TARGET_ID =~ ^[0-9]+$ ]]; then
-    glab api --hostname git.drupalcode.org -X POST "projects/<source-project-id>/merge_requests" \
-        -f "source_branch=<issue-ref>-<branch>" -f "target_branch=<branch>" \
-        -f "target_project_id=$TARGET_ID" \
-        -f "title=$TITLE (<branch>)" -F "description=@<tmp>/mr-description.md" |
-        jq -r '"\(.web_url) iid=\(.iid)"'
-else
-    echo "cannot read the project id; nothing created"
-fi
+bash <this skill's directory>/scripts/push-fork.sh <port-worktree-path> fork-mr-<iid> <issue-ref>-<branch>
 ```
 
-A number after `iid=` is the new merge request's `<iid>`; anything else means it was not created: report it and stop.
+Exit **0** prints `pushed=`. Exit **3** means that branch already exists on the fork, and **7** that the remote is missing: report it and stop, as for any other non-zero.
+
+```bash
+jq -r '.title + " (<branch>)"' <tmp>/mr.json > <tmp>/mr-title.txt
+printf 'Port of !%s to %s.\n\nAI-Generated: Yes\n' <iid> <branch> > <tmp>/mr-description.md
+bash <this skill's directory>/scripts/open-mr.sh <project> <source-project-id> <issue-ref>-<branch> <branch> <tmp>/mr-title.txt <tmp>/mr-description.md
+```
+
+- **0** → `mr_iid=` is the new merge request's `<iid>`.
+- **5** → a read failed, and nothing was created. Report it and stop.
+- Any other non-zero → the create was not confirmed. Report it and stop, without retrying: it may have landed.
 
 Then Steps 4 and 6 on the new merge request, in `<port-worktree-path>`. It still pushes to `fork-mr-<iid>`, the original's remote on the same fork, with `<fork-branch>` now `<issue-ref>-<branch>` and `<remote-sha>` the `pushed=` printed above.
 

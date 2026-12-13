@@ -1058,9 +1058,6 @@ mr_basics() {
     glab_is "projects/project%2Ffoo" <<'JSON'
 {"id": 10}
 JSON
-    glab_is "projects/issue%2Ffoo-5" <<'JSON'
-{"id": 20}
-JSON
     echo "Issue #5: Fix it" >"$FAKE/title.txt"
     printf 'Fixes it.\n\nAI-Generated: Yes\n' >"$FAKE/description.md"
 }
@@ -1073,7 +1070,7 @@ JSON
 glab_is "POST.projects/20/merge_requests" <<'JSON'
 {"iid": 31}
 JSON
-run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+run "$OPEN_MR" foo 20 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
 rc 0
 out_has "mr_iid=31"
 out_has "created=true"
@@ -1084,7 +1081,7 @@ mr_basics
 glab_is "$OPEN_MRS" <<'JSON'
 [{"iid": 30}]
 JSON
-run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+run "$OPEN_MR" foo 20 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
 rc 0
 out_has "mr_iid=30"
 out_has "created=false"
@@ -1092,20 +1089,240 @@ never_called "-X POST"
 
 t "open-mr creates nothing when a read fails, and does not call an unconfirmed create done"
 mr_basics
-run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+run "$OPEN_MR" foo 20 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
 rc 5
 never_called "-X POST"
-rm "$FAKE/glab/projects_issue_2Ffoo-5.json"
 glab_is "$OPEN_MRS" <<'JSON'
 []
 JSON
-run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+rm "$FAKE/glab/projects_project_2Ffoo.json"
+run "$OPEN_MR" foo 20 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
 rc 5
 never_called "-X POST"
 mr_basics
-run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+run "$OPEN_MR" foo 20 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
 rc 1
 err_has "may have landed"
+
+# ---------------------------------------------------------------------------------------
+# Worktree setup, and the pushes that follow it, against real git repositories
+# ---------------------------------------------------------------------------------------
+
+SETUP_GITHUB=loachbot-github-issue/scripts/setup-github-worktree.sh
+
+# A base clone of o/r, whose origin is a bare repository at a path ending o/r.git.
+github_clone() {
+    export LOACHBOT_PROJECTS_DIR="$FAKE/projects"
+    BASE="$FAKE/projects/o/r"
+    WT="$BASE.worktrees/issue-1"
+    mkdir -p "$FAKE/remotes/o"
+    git init -q --bare -b main "$FAKE/remotes/o/r.git"
+    git clone -q "$FAKE/remotes/o/r.git" "$BASE" 2>/dev/null
+    echo one >"$BASE/one.txt"
+    git -C "$BASE" add one.txt
+    git -C "$BASE" commit -q -m one
+    git -C "$BASE" push -q origin HEAD:main
+    gh_is repo-view <<'JSON'
+{"defaultBranchRef": {"name": "main"}}
+JSON
+}
+
+t "setup-github-worktree makes an issue's worktree on a new branch off the default one"
+github_clone
+run "$SETUP_GITHUB" o r issue 1
+rc 0
+[ "$OUT" = "$WT" ] || broken "stdout is not the worktree path"
+err_has "default_branch=main"
+[ "$(git -C "$WT" branch --show-current)" = "fix/issue-1" ] || broken "wrong branch"
+[ "$(git -C "$BASE" branch --show-current)" = "main" ] || broken "moved the base clone"
+
+t "setup-github-worktree will not delete an earlier run's unpushed commits, only pushed ones"
+github_clone
+run "$SETUP_GITHUB" o r issue 1
+echo fix >"$WT/fix.txt"
+git -C "$WT" add fix.txt
+git -C "$WT" commit -q -m fix
+run "$SETUP_GITHUB" o r issue 1
+rc 4
+err_has "1 commit(s) on no remote"
+[ -f "$WT/fix.txt" ] || broken "deleted the unpushed fix"
+git -C "$WT" push -q origin HEAD:refs/heads/fix/issue-1
+PUSHED=$(git -C "$WT" rev-parse HEAD)
+run "$SETUP_GITHUB" o r issue 1
+rc 0
+err_has "remote_sha=$PUSHED"
+[ -f "$WT/fix.txt" ] || broken "did not resume the pushed branch"
+
+t "setup-github-worktree keeps a leftover branch with unpushed commits and no worktree"
+github_clone
+git -C "$BASE" branch -q fix/issue-1 origin/main
+git -C "$BASE" worktree add -q "$FAKE/scratch" fix/issue-1
+git -C "$FAKE/scratch" commit -q --allow-empty -m stranded
+git -C "$BASE" worktree remove --force "$FAKE/scratch"
+run "$SETUP_GITHUB" o r issue 1
+rc 4
+[ -n "$(git -C "$BASE" branch --list fix/issue-1)" ] || broken "deleted the branch"
+
+t "setup-github-worktree exits 5 when the clone's origin is another repository"
+github_clone
+git -C "$BASE" remote set-url origin "$FAKE/remotes/someone/fork.git"
+run "$SETUP_GITHUB" o r issue 1
+rc 5
+[ ! -d "$WT" ] || broken "made a worktree anyway"
+
+PUSH_PR=loachbot-github-pr/scripts/push-pr.sh
+
+# A same-repository Pull Request #7 whose head is the pushed fix/issue-1 of `worktree`.
+pull_request() {
+    worktree
+    gh_is user <<'JSON'
+{"login": "me"}
+JSON
+    jq -n --arg oid "$(git -C "$WT" rev-parse HEAD)" '{
+        isCrossRepository: false, maintainerCanModify: false, headRefName: "fix/issue-1", headRefOid: $oid,
+        headRepositoryOwner: {login: "o"}, headRepository: {name: "r"}}' | gh_is pr-view-7
+    echo "Address review" >"$FAKE/message.txt"
+}
+
+t "push-pr finds a same-repository head on origin, and pushes nothing when nothing changed"
+pull_request
+run "$PUSH_PR" o r 7 --check
+rc 0
+out_has "push_url=origin"
+out_has "push_ref=refs/heads/fix/issue-1"
+run "$PUSH_PR" o r 7 "$WT" "$FAKE/message.txt"
+rc 6
+
+t "push-pr commits what is staged and pushes it to the head"
+pull_request
+echo more >"$WT/more.txt"
+git -C "$WT" add more.txt
+run "$PUSH_PR" o r 7 "$WT" "$FAKE/message.txt"
+rc 0
+out_has "pushed=$(git -C "$WT" rev-parse HEAD)"
+[ "$(git -C "$BASE" ls-remote origin refs/heads/fix/issue-1 | cut -f1)" = "$(git -C "$WT" rev-parse HEAD)" ] || broken "not pushed"
+[ "$(git -C "$WT" log -1 --format=%s)" = "Address review" ] || broken "wrong commit message"
+
+t "push-pr exits 3 when the head moved, with or without a lease"
+pull_request
+git -C "$BASE" worktree add -q --detach "$FAKE/other" origin/fix/issue-1
+echo theirs >"$FAKE/other/theirs.txt"
+git -C "$FAKE/other" add theirs.txt
+git -C "$FAKE/other" commit -q -m theirs
+git -C "$FAKE/other" push -q origin HEAD:refs/heads/fix/issue-1
+echo more >"$WT/more.txt"
+git -C "$WT" add more.txt
+run "$PUSH_PR" o r 7 "$WT" "$FAKE/message.txt"
+rc 3
+run "$PUSH_PR" o r 7 "$WT" "$FAKE/message.txt" "$SHA_A"
+rc 3
+[ "$(git -C "$BASE" ls-remote origin refs/heads/fix/issue-1 | cut -f1)" = "$(git -C "$FAKE/other" rev-parse HEAD)" ] || broken "overwrote the other push"
+
+t "push-pr exits 7 for a fork that is gone or closed to maintainers, 5 when unreadable"
+pull_request
+jq '.isCrossRepository = true | .headRepositoryOwner.login = "stranger"' "$FAKE/gh/pr-view-7.json" >"$FAKE/pr.json"
+cp "$FAKE/pr.json" "$FAKE/gh/pr-view-7.json"
+run "$PUSH_PR" o r 7 --check
+rc 7
+err_has "does not allow maintainer edits"
+jq '.maintainerCanModify = true' "$FAKE/pr.json" | gh_is pr-view-7
+run "$PUSH_PR" o r 7 --check
+rc 0
+out_has "push_url=https://github.com/stranger/r.git"
+jq '.headRepository = null | .headRepositoryOwner = null' "$FAKE/pr.json" | gh_is pr-view-7
+run "$PUSH_PR" o r 7 --check
+rc 7
+err_has "is gone"
+rm "$FAKE/gh/pr-view-7.json"
+run "$PUSH_PR" o r 7 --check
+rc 5
+
+SETUP_GITLAB=loachbot-gitlab-mr/scripts/setup-worktree.sh
+PUSH_FORK=loachbot-gitlab-mr/scripts/push-fork.sh
+
+# Project foo with a 1.x branch, and merge request !23 from branch 5-fix of its issue
+# fork: two bare repositories, whose paths the API fixtures hand out as clone URLs.
+drupal_mr() {
+    export LOACHBOT_PROJECTS_DIR="$FAKE/projects"
+    BASE="$FAKE/projects/drupalcode/foo"
+    WT="$BASE.worktrees/mr-23"
+    git init -q --bare -b 1.x "$FAKE/up.git"
+    git clone -q "$FAKE/up.git" "$FAKE/seed" 2>/dev/null
+    echo one >"$FAKE/seed/one.txt"
+    git -C "$FAKE/seed" add one.txt
+    git -C "$FAKE/seed" commit -q -m one
+    git -C "$FAKE/seed" push -q origin HEAD:1.x
+    git clone -q --bare "$FAKE/up.git" "$FAKE/fork.git"
+    git -C "$FAKE/seed" checkout -q -b 5-fix
+    echo fix >"$FAKE/seed/one.txt"
+    git -C "$FAKE/seed" commit -q -am fix
+    git -C "$FAKE/seed" push -q "$FAKE/fork.git" 5-fix
+    FORK_SHA=$(git -C "$FAKE/seed" rev-parse HEAD)
+    jq -n --arg url "$FAKE/up.git" '{ssh_url_to_repo: $url, default_branch: "1.x"}' | glab_is "projects/project%2Ffoo"
+    jq -n --arg url "$FAKE/fork.git" '{ssh_url_to_repo: $url}' | glab_is "projects/20"
+    glab_is "projects/project%2Ffoo/merge_requests/23" <<'JSON'
+{"source_branch": "5-fix", "target_branch": "1.x", "source_project_id": 20}
+JSON
+}
+
+t "setup-worktree clones, checks out the fork's branch and prints what a push needs"
+drupal_mr
+run "$SETUP_GITLAB" foo mr 23
+rc 0
+[ "$OUT" = "$WT" ] || broken "stdout is not the worktree path"
+err_has "remote=fork-mr-23"
+err_has "fork_branch=5-fix"
+err_has "target_branch=1.x"
+err_has "remote_sha=$FORK_SHA"
+[ "$(cat "$WT/one.txt")" = fix ] || broken "not on the fork's branch"
+
+t "setup-worktree will not delete an earlier run's unpushed commits"
+drupal_mr
+run "$SETUP_GITLAB" foo mr 23
+echo more >"$WT/more.txt"
+git -C "$WT" add more.txt
+git -C "$WT" commit -q -m more
+run "$SETUP_GITLAB" foo mr 23
+rc 4
+err_has "1 commit(s) on no remote"
+[ -f "$WT/more.txt" ] || broken "deleted the unpushed commit"
+
+t "setup-worktree aborts a conflicting rebase with exit 3, and a later run starts clean"
+drupal_mr
+git -C "$FAKE/seed" checkout -q 1.x
+echo theirs >"$FAKE/seed/one.txt"
+git -C "$FAKE/seed" commit -q -am theirs
+git -C "$FAKE/seed" push -q origin HEAD:1.x
+run "$SETUP_GITLAB" foo mr 23
+rc 3
+[ "$(git -C "$WT" rev-parse HEAD)" = "$FORK_SHA" ] || broken "left the worktree mid-rebase"
+run "$SETUP_GITLAB" foo mr 23
+rc 3
+
+t "setup-worktree exits 7 when the branch lives in the project itself"
+drupal_mr
+jq -n --arg url "$FAKE/up.git" '{ssh_url_to_repo: $url}' | glab_is "projects/20"
+run "$SETUP_GITLAB" foo mr 23
+rc 7
+[ ! -d "$BASE" ] || broken "cloned anyway"
+
+t "push-fork pushes to the fork under a lease, and refuses a stale one or upstream"
+drupal_mr
+run "$SETUP_GITLAB" foo mr 23
+echo more >"$WT/more.txt"
+git -C "$WT" add more.txt
+git -C "$WT" commit -q -m more
+run "$PUSH_FORK" "$WT" upstream 5-fix "$FORK_SHA"
+rc 7
+run "$PUSH_FORK" "$WT" fork-mr-23 5-fix "$SHA_A"
+rc 3
+run "$PUSH_FORK" "$WT" fork-mr-23 5-fix
+rc 3
+[ "$(git -C "$FAKE/fork.git" rev-parse 5-fix)" = "$FORK_SHA" ] || broken "pushed without the lease"
+run "$PUSH_FORK" "$WT" fork-mr-23 5-fix "$FORK_SHA"
+rc 0
+out_has "pushed=$(git -C "$WT" rev-parse HEAD)"
+[ "$(git -C "$FAKE/fork.git" rev-parse 5-fix)" = "$(git -C "$WT" rev-parse HEAD)" ] || broken "not pushed"
 
 # ---------------------------------------------------------------------------------------
 # Triage: github-untriaged.sh, gitlab-untriaged.sh

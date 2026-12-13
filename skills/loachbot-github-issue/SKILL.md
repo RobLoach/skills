@@ -122,6 +122,7 @@ echo "setup-github-worktree.sh exited $?"
 On **0** or **9**, note three printed values for the blocks below: the worktree path (stdout, `<worktree-path>`), and on stderr `default_branch=` (`<default-branch>`) and `remote_sha=` (`<remote-sha>`, empty when the branch is new).
 
 - **3** → the rebase onto the default branch conflicted and was aborted. The branch is the bot's own, so redo it by hand in the worktree (`git -C <worktree-path> rebase origin/<default-branch>`), and resolve a conflict only when it is mechanical and you can say why your resolution is right. Otherwise `git -C <worktree-path> rebase --abort` and [park](#parking) it. Never work in a half-rebased worktree.
+- **4** → an earlier run's worktree or branch for this issue holds commits on no remote (stderr names it, with the count). Report it and stop, never removing it by hand: it is the only copy of that work.
 <!-- SHARED: github-worktree-exit-9 -->
 - **5** → the base clone's `origin` is not `<owner>/<repo>` (stderr shows the URL), e.g. the user's clone of a fork. Report it and stop; never re-point or rename the user's remotes.
 - **9** → a submodule could not be fetched (stderr names it); the worktree is still usable. If the work does not touch that submodule, continue without it. Otherwise [park](#parking) it, naming the submodule.

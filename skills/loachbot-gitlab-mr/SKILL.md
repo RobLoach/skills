@@ -140,7 +140,7 @@ echo "setup-worktree.sh exit $RC WT=$WT"
 Its stderr carries `remote=fork-mr-<iid>` (`<fork-remote>`, the merge request's own remote for its fork), `fork_branch=` (`<fork-branch>`), `target_branch=` (`<target-branch>`) and `remote_sha=` (`<remote-sha>`). On **0**, the printed `WT=` is the `<worktree-path>` every later block works in. Act on the printed exit code:
 
 - **3** → the rebase conflicted and was aborted. `WT=` is empty: `<worktree-path>` is the path above. Redo it by hand, below, and resolve it only if the conflict is mechanical and you can say exactly why your resolution is right; conflicting logic you did not write is a Step 5 park. Never keep working in a half-rebased worktree.
-- **4** → another live worktree (named on stderr) has the branch. Remove it only if it is a LoachBot worktree under `<project>.worktrees/` and `git -C <stale-path> status --short` prints nothing: `git worktree remove <stale-path>`, then `git worktree prune`, and rerun. Otherwise it may hold somebody's uncommitted work: report it and stop.
+- **4** → another live worktree has the branch, or an earlier run's worktree or branch holds commits on no remote; stderr names it. Report it and stop, never removing it by hand: it may be the only copy of somebody's work. `loachbot-cleanup` clears what is safe to lose.
 - **7** → the branch lives in the project itself, not a fork, so pushing would rewrite the canonical repository. Report it and stop.
 - Any other non-zero → stderr names what failed. Report it and stop.
 
@@ -159,15 +159,16 @@ GIT_EDITOR=true git -C <worktree-path> rebase --continue
 Push, then verify per job.
 
 <!-- SHARED: gitlab-push -->
-Push to the fork, leased against the `remote_sha=` setup printed, not the remote-tracking ref: a fetch since then would move that onto somebody else's push to the shared fork, and the force would overwrite it. An empty `<remote-sha>` leases "must not exist yet".
-
 ```bash
-git -C <worktree-path> push --force-with-lease="refs/heads/<fork-branch>:<remote-sha>" \
-    <fork-remote> "HEAD:refs/heads/<fork-branch>" &&
-    echo "pushed=$(git -C <worktree-path> rev-parse HEAD)"
+bash <this skill's directory>/scripts/push-fork.sh <worktree-path> <fork-remote> <fork-branch> <remote-sha>
 ```
 
-`<fork-remote>` is the `remote=` setup printed. Each later push in this run (a CI fix) uses the same command with `<remote-sha>` replaced by the last `pushed=` value, so it is leased against your own push. If the lease is refused, somebody else pushed since: end as Stopped and say so, never fetch and retry; the next run builds on their work.
+`<fork-remote>`, `<fork-branch>` and `<remote-sha>` are the `remote=`, `fork_branch=` and `remote_sha=` setup printed; leave `<remote-sha>` off when it was empty. The push is forced but leased against that SHA, so somebody else's push to the shared fork since then is refused, not overwritten. Each later push in this run (a CI fix) replaces `<remote-sha>` with the last `pushed=` value.
+
+- **0** → pushed. Note `pushed=`.
+- **3** → somebody else pushed since. Stop and say so, never fetch and retry; the next run builds on their work.
+- **7** → `<fork-remote>` is not a fork remote of this clone, and nothing was pushed. Report it and stop.
+- Any other non-zero → git's message is on stderr. Report it and stop.
 <!-- /SHARED: gitlab-push -->
 
 ```bash
@@ -179,11 +180,11 @@ Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPEL
 
 Act on its exit code:
 
-- **0** → every job passed, or the commit configures no CI. Its output says which: with "treating the project as having no CI", nothing verified the change, and the handback says so instead of "the pipeline is green". Continue.
-- **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating per [Sub-agents](#sub-agents) with the worktree path and the proving command; at most two fix-and-push attempts, then park per *When it's unclear*. `+` lines are a log diff with numbers masked: a lead, not a verdict. A job failing on both branches whose logs could not be compared is listed here too, since it cannot be proven pre-existing.
-- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); name them as pre-existing in the handback instead of "the pipeline is green".
-- **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Unknown is not passing: end as Stopped with the URL.
-- **8** → still running, or no pipeline has appeared yet, when the call ended. Run it again; after three runs, end as Stopped with the pending jobs and the URL, without handing back.
+- **0** → every job passed, or the commit configures no CI. Its output says which: with "treating the project as having no CI", nothing verified the change, so say that wherever "the pipeline is green" would be said. Continue.
+- **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating as Sub-agents says, with the worktree path and the proving command, then push and wait again; at most two attempts. `+` lines are a log diff with numbers masked: a lead, not a verdict. A job failing on both branches whose logs could not be compared is listed here too, since it cannot be proven pre-existing.
+- **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); name them as pre-existing wherever "the pipeline is green" would be said.
+- **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Unknown is not passing: stop here, and report it with the URL.
+- **8** → still running, or no pipeline has appeared yet, when the call ended. Run it again; after three runs, stop here, and report the pending jobs with the URL.
 
 Read a failing job's log before guessing from its name, from the pipeline project the wait prints (it may be the parent, not the fork):
 
@@ -197,6 +198,8 @@ Exit **7** means the wrong project or job id: check both. Then reproduce it loca
 <!-- SHARED: local-tests-pointer -->
 To run a job's tests locally, with or without DDEV, read [references/local-tests.md](references/local-tests.md) first; it also says how to tear the harness down again.
 <!-- /SHARED: local-tests-pointer -->
+
+After two failed attempts, park per Step 5. After **7** or **8**, end as Stopped without handing back.
 
 Keep a note of each job fixed and what was wrong with it: Steps 6 and 7 report it.
 

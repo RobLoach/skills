@@ -65,13 +65,16 @@ down here rather than left to be rediscovered:
   agent, so one with no instruction beside it is a branch met at runtime with nothing to
   go on. Each `scripts/<name>.sh` mention is checked on its own, over the text from it to
   the next script mention or the next heading at the same or a higher level than the one
-  it sits under; codes count as `**4**`, in a bullet or in prose. Handling a code at one
+  it sits under. A script run by bare name inside a shell block (`bash <name>.sh`,
+  `./<name>.sh`) is a call site too, while a bare name in prose is only a mention; codes count as `**4**`, in a bullet or in prose. Handling a code at one
   call site does not cover another call of the same script, so a second call of a
   template needs its own bullets, or "Any other non-zero", which covers everything
   unlisted in that region only.
-- **`README.md` lists every skill and its anchors resolve.** Each skill must appear as
-  `/<name>` (the slash command list), and every `](#anchor)` must match a heading by
-  GitHub's slug rules.
+- **`README.md` lists every skill, and anchors resolve.** Each skill must appear as
+  `/<name>` (the slash command list). In `README.md`, each `SKILL.md` and each reference
+  file, every `](#anchor)` must match a heading of the same file by GitHub's slug rules:
+  a section renamed or moved out otherwise leaves the steps that point at it pointing
+  at nothing.
 - **Scripts start with a shebang and pass ShellCheck.**
 
 ## Conventions the validator cannot check
@@ -94,12 +97,14 @@ down here rather than left to be rediscovered:
   only failures the target already had, `7` no verdict, `8` still pending, `9` usable
   with a warning.
 - **A write with an order, a lease or a guard is a script's job.** Parking (`park.sh`,
-  `park-mr.sh`), pushing a fix and opening its Pull Request or merge request
-  (`push-fix.sh`, `open-mr.sh`) and removing a worktree (`teardown-worktree.sh`) each
+  `park-mr.sh`), pushing and opening a Pull Request or merge request (`push-fix.sh`,
+  `push-pr.sh`, `push-fork.sh`, `open-mr.sh`) and removing a worktree
+  (`teardown-worktree.sh`) each
   have a step that must come first or a read that must not fail open. Written out as a
   `bash` block, that logic is retyped by the agent every run and tested by nobody.
-  `teardown-worktree.sh` is the only thing that removes a run's worktree: it keeps one
-  whose commits are on no remote, which a forced `git worktree remove` would not.
+  `teardown-worktree.sh` is the only thing that removes a run's worktree, at the end of
+  a run and at the start of the next: it keeps one whose commits are on no remote, which
+  a forced `git worktree remove` would not, and the setup scripts exit `4` when it does.
 - **Picking is a script's job.** `pick-issue.sh`, `pick-pr.sh`, `find-issues.sh`,
   `pick-mr.sh` and `find-reviews.sh` apply the ordering and every skip rule, and print a
   `skipped <ref>: <reason>` line on stderr for each candidate passed over. The agent

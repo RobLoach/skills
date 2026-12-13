@@ -55,6 +55,10 @@ SHARED_MARKER_RE = re.compile(r"^<!-- (?P<close>/?)SHARED: (?P<name>[a-z0-9]+(?:
 SHARED_LOOSE_RE = re.compile(r"<!--\s*/?\s*SHARED", re.IGNORECASE)
 SCRIPT_REF_RE = re.compile(r"scripts/([A-Za-z0-9._-]+\.sh)")
 # How one script runs another that sits beside it.
+# A script run by bare name (`bash push.sh`, after a `cd`) inside a shell block.
+# `echo "setup.sh exited $?"` names a script without running it, so the name alone is
+# not enough: it has to follow `bash` or `./`.
+BARE_SCRIPT_RE = re.compile(r"(?:\bbash[ \t]+|\./)([A-Za-z0-9._-]+\.sh)\b")
 SIBLING_REF_RE = re.compile(r"\$HERE/([A-Za-z0-9._-]+\.sh)")
 REFERENCE_LINK_RE = re.compile(r"references/([A-Za-z0-9._-]+\.md)")
 BLOCK_MARKER_RE = re.compile(r"^# (?P<close>/?)SHARED-BLOCK: (?P<name>[a-z0-9]+(?:-[a-z0-9]+)*)$")
@@ -506,7 +510,10 @@ def check_handled_exit_codes(skill_dirs: list[Path]) -> None:
     file alone - the script documents the code, the SKILL.md documents a workflow - and is
     only visible by comparing the two.
 
-    Every place a SKILL.md names `scripts/<name>.sh` is a call site, and each one is
+    Every place a SKILL.md names `scripts/<name>.sh` is a call site, and so is one of
+    the skill's scripts run by bare name inside a shell block: the path is how a script
+    is usually written, not what makes it a call. A bare name in prose ("only through
+    `teardown-worktree.sh`") is a mention, and is not checked. Each call site is
     checked on its own: the agent acts on the prose beside the call it is making, not on
     bullets two steps away. A call site's region runs to the next call site of any script,
     or to the next heading at the same or a higher level than the one it sits under -
@@ -520,10 +527,18 @@ def check_handled_exit_codes(skill_dirs: list[Path]) -> None:
     """
     for skill_dir in skill_dirs:
         regions: dict[str, list[tuple[str, str]]] = {}
+        names = {script.name for script in (skill_dir / "scripts").glob("*.sh")}
         for doc in documents(skill_dir):
             text = doc.read_text()
             heads = headings(text)
             calls = [(m.start(), m.group(1)) for m in SCRIPT_REF_RE.finditer(text)]
+            for block in SHELL_BLOCK_RE.finditer(text):
+                calls += [
+                    (block.start("body") + m.start(1), m.group(1))
+                    for m in BARE_SCRIPT_RE.finditer(block.group("body"))
+                    if m.group(1) in names
+                ]
+            calls.sort()
             for index, (start, name) in enumerate(calls):
                 enclosing = [level for offset, level, _ in heads if offset < start]
                 level = enclosing[-1] if enclosing else 6
@@ -578,6 +593,16 @@ def check_readme(readme: Path, skill_dirs: list[Path]) -> None:
         if not re.search(rf"/{re.escape(skill_dir.name)}(?![a-z0-9-])", text):
             fail(readme, f"never mentions `/{skill_dir.name}`; list it with the slash commands")
 
+    check_anchors(readme, text)
+
+
+def check_anchors(path: Path, text: str) -> None:
+    """Every `](#anchor)` must match a heading in the same file.
+
+    A skill's steps point at its own sections - "[park](#parking)" - and the agent
+    follows them. Renaming or moving a section leaves such a link pointing at nothing,
+    which no other check sees: the Markdown still parses and the prose still reads.
+    """
     anchors: set[str] = set()
     seen: dict[str, int] = {}
     for _, _, title in headings(text):
@@ -588,7 +613,7 @@ def check_readme(readme: Path, skill_dirs: list[Path]) -> None:
     for match in re.finditer(r"\]\(#([^)\s]+)\)", text):
         if match.group(1) not in anchors:
             line = text.count("\n", 0, match.start()) + 1
-            fail(f"{readme}:{line}", f"link to #{match.group(1)} matches no heading")
+            fail(f"{path}:{line}", f"link to #{match.group(1)} matches no heading")
 
 
 def shellcheck_usable() -> bool:
@@ -642,6 +667,7 @@ def main() -> int:
         check_frontmatter(skill_dir, skill_md, skill_md.read_text())
         for doc in documents(skill_dir):
             check_bash_blocks(doc, doc.read_text())
+            check_anchors(doc, doc.read_text())
         check_scripts(skill_dir)
         check_references(skill_dir)
 

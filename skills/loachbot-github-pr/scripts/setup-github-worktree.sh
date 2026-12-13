@@ -7,10 +7,14 @@
 # Usage: bash scripts/setup-github-worktree.sh <owner> <repo> issue|pr <number>
 #
 # The worktree is recreated every run: finished work is always pushed, so the remote is
-# the source of truth.
+# the source of truth. An earlier run's worktree is removed through
+# teardown-worktree.sh, the same check a run ends on, so one whose commits are on no
+# remote is reported, never deleted: an interrupted run's unpushed fix exists nowhere
+# else.
 #
 #   issue  Branch fix/issue-<number>, resumed from origin when pushed before, rebased
-#          onto the default branch. Bot-owned, so a worktree holding it is stale.
+#          onto the default branch. Bot-owned, so a worktree holding it is stale and
+#          removed, unless it holds commits on no remote.
 #          Prints default_branch=<name> and remote_sha=<sha> on stderr, the remote
 #          branch as fetched here (empty when new): the caller leases its force-push
 #          against that, not origin/fix/issue-<number>, which any later fetch moves
@@ -27,8 +31,9 @@
 #   0  Ready. Stdout is the worktree path.
 #   3  issue only: the rebase onto the default branch conflicted. It has been aborted
 #      and the worktree left in place.
-#   4  pr only: the PR branch is checked out by another worktree, named on stderr, or
-#      exists locally with commits on no origin branch (count on stderr).
+#   4  An earlier run's worktree or branch holds commits on no remote; or, pr only, the
+#      PR branch is checked out by another worktree. Stderr names it, with the count.
+#      Nothing was removed.
 #   5  The existing clone's origin is not <owner>/<repo> (e.g. the user's clone of a
 #      fork, with the real repository as `upstream`); its URL is on stderr. Nothing was
 #      changed.
@@ -52,6 +57,7 @@ NUMBER=$4
 PROJECTS=${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}
 BASE="$PROJECTS/$OWNER/$REPO"
 WT="$PROJECTS/$OWNER/$REPO.worktrees/$MODE-$NUMBER"
+HERE=$(cd "$(dirname "$0")" && pwd)
 
 exec 3>&1 1>&2
 
@@ -82,7 +88,25 @@ fi
 
 git fetch origin --prune
 
-rm -rf "$WT"
+# <worktree>: removes an earlier run's worktree, or exits 4 when it must be kept.
+retire() {
+    local rc=0
+    if git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+        bash "$HERE/teardown-worktree.sh" "$1" || rc=$?
+        case $rc in
+            0) ;;
+            7) exit 4 ;;
+            *) exit 1 ;;
+        esac
+    else
+        # A directory git no longer knows as a worktree holds no commits of its own.
+        rm -rf "$1"
+    fi
+}
+
+if [ -d "$WT" ]; then
+    retire "$WT"
+fi
 git worktree prune
 
 holder() {
@@ -130,9 +154,16 @@ else
     HOLDER=$(holder "$BRANCH")
     if [ -n "$HOLDER" ]; then
         echo "removing stale worktree $HOLDER, which held $BRANCH"
-        git worktree remove "$HOLDER" --force
+        retire "$HOLDER"
     fi
-    git branch -D "$BRANCH" 2>/dev/null || true
+    if git show-ref --verify -q "refs/heads/$BRANCH"; then
+        AHEAD=$(git rev-list --count "refs/heads/$BRANCH" --not --remotes)
+        if [ "$AHEAD" -ne 0 ]; then
+            echo "branch $BRANCH has $AHEAD commit(s) on no remote, and no worktree"
+            exit 4
+        fi
+        git branch -D "$BRANCH"
+    fi
 
     REMOTE_SHA=$(git rev-parse --verify -q "origin/$BRANCH" || true)
     echo "default_branch=$DEFAULT"
