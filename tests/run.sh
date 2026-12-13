@@ -1399,6 +1399,726 @@ run loachbot-triage/scripts/gitlab-untriaged.sh
 rc 6
 err_has "name one"
 
+# ---------------------------------------------------------------------------------------
+# drupal.org: ensure-fork.sh
+# ---------------------------------------------------------------------------------------
+
+ENSURE_FORK=loachbot-gitlab-issue/scripts/ensure-fork.sh
+FORK='projects/issue%2Fmod-123'
+export LOACHBOT_FORK_POLL=0 LOACHBOT_FORK_MAX_POLLS=2
+
+# glab_from <n> <endpoint>: a fixture served from the nth request for it onward, for
+# what only exists once it was asked for.
+glab_from() { cat >"$FAKE/glab/$(key "$2").$1.json"; }
+
+fork_basics() {
+    glab_is user <<'JSON'
+{"id": 42, "username": "me"}
+JSON
+    glab_is "projects/project%2Fmod/issues/123" <<'JSON'
+{"iid": 123}
+JSON
+}
+
+fork_imported() {
+    glab_is projects/555 <<'JSON'
+{"id": 555, "import_status": "finished", "ssh_url_to_repo": "git@git.drupal.org:issue/mod-123.git"}
+JSON
+}
+
+fork_branch() {
+    glab_is projects/555/repository/branches/123-issue-branch <<'JSON'
+{"name": "123-issue-branch"}
+JSON
+}
+
+t "ensure-fork returns an existing fork you can push to, posting nothing and awaiting no branch"
+fork_basics
+fork_imported
+glab_is "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_is projects/555/members/all/42 <<'JSON'
+{"access_level": 30}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 0
+out_has '"fork_path":"issue/mod-123"'
+out_has '"fork_id":555'
+out_has '"fork_ssh_url":"git@git.drupal.org:issue/mod-123.git"'
+out_has '"created":false'
+out_has '"access_via":"existing"'
+never_called "issue note"
+never_called "repository/branches"
+
+t "ensure-fork exits 5 and posts nothing when the user or the issue cannot be read"
+run "$ENSURE_FORK" mod 123
+rc 5
+err_has "cannot read the authenticated user"
+glab_is user <<'JSON'
+{"id": 42}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 5
+err_has "cannot read issue #123"
+never_called "issue note"
+
+t "ensure-fork exits 5, not a fork request, when an existing fork never finishes importing"
+fork_basics
+glab_is "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_is projects/555 <<'JSON'
+{"id": 555, "import_status": "started", "ssh_url_to_repo": "git@git.drupal.org:issue/mod-123.git"}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 5
+err_has "never finished importing"
+never_called "issue note"
+
+t "ensure-fork reads a missing fork a second time, so one dropped read posts no /do:fork"
+fork_basics
+fork_imported
+glab_from 2 "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_is projects/555/members/all/42 <<'JSON'
+{"access_level": 40}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 0
+out_has '"created":false'
+never_called "issue note"
+
+t "ensure-fork posts /do:fork once, then exits 6 when drupalbot never creates the fork"
+fork_basics
+run "$ENSURE_FORK" mod 123
+rc 6
+err_has "did not create issue/mod-123"
+called "glab issue note 123 -R git.drupalcode.org/project/mod -m /do:fork"
+[ "$(grep -c 'issue note' "$FAKE/calls")" -eq 1 ] || broken "posted more than once"
+[ "$(sed '/issue note/q' "$FAKE/calls" | grep -c "$FORK")" -eq 2 ] || broken "asked before a second read"
+never_called "/do:access"
+
+t "ensure-fork asks for the fork, then for access, each once, and reports both"
+fork_basics
+fork_imported
+fork_branch
+glab_from 3 "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_from 2 projects/555/members/all/42 <<'JSON'
+{"access_level": 30}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 0
+out_has '"fork_id":555'
+out_has '"created":true'
+out_has '"access_via":"comment"'
+[ "$(grep -c -- '-m /do:fork' "$FAKE/calls")" -eq 1 ] || broken "/do:fork not posted exactly once"
+[ "$(grep -c -- '-m /do:access' "$FAKE/calls")" -eq 1 ] || broken "/do:access not posted exactly once"
+[ "$(grep -n -m1 -- '-m /do:fork' "$FAKE/calls" | cut -d: -f1)" -lt \
+    "$(grep -n -m1 -- '-m /do:access' "$FAKE/calls" | cut -d: -f1)" ] || broken "asked for access before the fork"
+
+t "ensure-fork exits 6 when the fork it asked for never gets its issue branch"
+fork_basics
+fork_imported
+glab_from 3 "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_is projects/555/members/all/42 <<'JSON'
+{"access_level": 30}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 6
+called "projects/555/repository/branches/123-issue-branch"
+[ "$(grep -c 'issue note' "$FAKE/calls")" -eq 1 ] || broken "posted more than once"
+never_called "/do:access"
+
+t "ensure-fork exits 6, not 5, when the fork it asked for never finishes importing"
+fork_basics
+fork_branch
+glab_from 3 "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_is projects/555 <<'JSON'
+{"id": 555, "import_status": "scheduled", "ssh_url_to_repo": "git@git.drupal.org:issue/mod-123.git"}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 6
+err_has "never finished importing"
+[ "$(grep -c 'issue note' "$FAKE/calls")" -eq 1 ] || broken "posted more than once"
+
+t "ensure-fork posts /do:access once, then exits 6 when push access never arrives"
+fork_basics
+fork_imported
+glab_is "$FORK" <<'JSON'
+{"id": 555}
+JSON
+glab_is projects/555/members/all/42 <<'JSON'
+{"access_level": 20}
+JSON
+run "$ENSURE_FORK" mod 123
+rc 6
+err_has "never arrived (access level 20)"
+called "glab issue note 123 -R git.drupalcode.org/project/mod -m /do:access"
+[ "$(grep -c 'issue note' "$FAKE/calls")" -eq 1 ] || broken "posted more than once"
+never_called "/do:fork"
+
+t "ensure-fork exits 6 without posting again when posting /do:fork fails"
+fork_basics
+: >"$FAKE/glab/issue.fail"
+run "$ENSURE_FORK" mod 123
+rc 6
+err_has "may still have landed"
+[ "$(grep -c 'issue note' "$FAKE/calls")" -eq 1 ] || broken "posted more than once"
+
+t "ensure-fork refuses a wait it cannot count, before reading or posting anything"
+fork_basics
+LOACHBOT_FORK_MAX_POLLS=0 run "$ENSURE_FORK" mod 123
+rc 64
+LOACHBOT_FORK_POLL=31 run "$ENSURE_FORK" mod 123
+rc 64
+run "$ENSURE_FORK" mod abc
+rc 64
+[ ! -s "$FAKE/calls" ] || broken "called glab"
+
+# ---------------------------------------------------------------------------------------
+# drupal.org: wait-for-pipeline.sh, and the compare-to-target.sh it runs on a failure
+# ---------------------------------------------------------------------------------------
+
+WAIT_PIPELINE=loachbot-gitlab-issue/scripts/wait-for-pipeline.sh
+COMPARE=loachbot-gitlab-issue/scripts/compare-to-target.sh
+PIPELINE_MR='projects/project%2Fmod/merge_requests/7'
+TARGET_PIPELINES='projects/project%2Fmod/pipelines?ref=1.x&scope=finished&per_page=20'
+export LOACHBOT_PIPELINE_SETTLE=0 LOACHBOT_PIPELINE_POLL=0 LOACHBOT_PIPELINE_PROBES=2
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+
+# pipeline_mr <status> [pipeline-sha]: merge request !7 into 1.x, whose pipeline 9 ran
+# in project 77 and triggered nothing.
+pipeline_mr() {
+    glab_is "$PIPELINE_MR" <<JSON
+{"iid": 7, "target_branch": "1.x", "source_project_id": 66,
+ "head_pipeline": {"id": 9, "sha": "${2:-$SHA_A}", "project_id": 77, "status": "$1"}}
+JSON
+    glab_is projects/77/pipelines/9 <<JSON
+{"id": 9, "status": "$1"}
+JSON
+    glab_is "projects/77/pipelines/9/bridges?per_page=100" <<'JSON'
+[]
+JSON
+}
+
+# The fixtures below take their JSON, or a log, on stdin.
+mr_jobs() { glab_is "projects/77/pipelines/9/jobs?per_page=100"; }
+target_jobs() { glab_is "projects/project%2Fmod/pipelines/5/jobs?per_page=100"; }
+job_log() { glab_is "projects/$1/jobs/$2/trace"; }
+
+# 1.x's newest pipeline was canceled, so the one before it, 5, is the comparison.
+target_pipeline() {
+    glab_is "$TARGET_PIPELINES" <<'JSON'
+[{"id": 6, "status": "canceled"}, {"id": 5, "status": "failed"}, {"id": 4, "status": "success"}]
+JSON
+    glab_is "projects/project%2Fmod/pipelines/5/bridges?per_page=100" <<'JSON'
+[]
+JSON
+}
+
+# phpstan is red on the merge request and on 1.x, with logs that differ only in numbers,
+# timestamps and runner chatter.
+red_on_both() {
+    pipeline_mr failed
+    mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "success", "allow_failure": false},
+ {"id": 11, "name": "phpstan", "status": "failed", "allow_failure": true}]
+JSON
+    target_pipeline
+    target_jobs <<'JSON'
+[{"id": 20, "name": "phpunit", "status": "success", "allow_failure": false},
+ {"id": 21, "name": "phpstan", "status": "failed", "allow_failure": true}]
+JSON
+    job_log 77 11 <<'LOG'
+2026-01-05T10:00:00.000000Z 00O Running on runner-abc123
+2026-01-05T10:00:01.000000Z 00O Line 12: Call to undefined method.
+2026-01-05T10:00:02.000000Z 00O Found 3 errors in 0.52s
+LOG
+    job_log "project%2Fmod" 21 <<'LOG'
+Running on runner-zzz
+Line 40: Call to undefined method.
+Found 3 errors in 1.10s
+LOG
+}
+
+# cspell is red and forgiven behind a green pipeline, and passes on 1.x.
+red_here_only() {
+    pipeline_mr success
+    mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "success", "allow_failure": false},
+ {"id": 12, "name": "cspell", "status": "failed", "allow_failure": true}]
+JSON
+    target_pipeline
+    target_jobs <<'JSON'
+[{"id": 22, "name": "cspell", "status": "success", "allow_failure": true}]
+JSON
+}
+
+t "wait-for-pipeline exits 0 when every job passed, judging a retried job by its last attempt"
+pipeline_mr success
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "failed", "allow_failure": false},
+ {"id": 13, "name": "phpunit", "status": "success", "allow_failure": false},
+ {"id": 11, "name": "phpcs", "status": "success", "allow_failure": true}]
+JSON
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 0
+out_has "pipeline 9 in project 77 reports success"
+out_has "phpunit: success"
+out_lacks "failing jobs"
+never_called "scope=finished"
+
+t "wait-for-pipeline believes no CI only after several probes, and never for a pushed commit"
+glab_is "$PIPELINE_MR" <<'JSON'
+{"iid": 7, "target_branch": "1.x", "source_project_id": 66, "head_pipeline": null}
+JSON
+run "$WAIT_PIPELINE" mod 7
+rc 0
+out_has "treating the project as having no CI"
+[ "$(grep -c "$PIPELINE_MR" "$FAKE/calls")" -eq 2 ] || broken "did not probe twice"
+LOACHBOT_PIPELINE_TIMEOUT=0 run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 8
+err_has "though it configures CI"
+
+t "wait-for-pipeline asks the local git whether a commit with no pipeline configures CI"
+glab_is "$PIPELINE_MR" <<'JSON'
+{"iid": 7, "target_branch": "1.x", "source_project_id": 66, "head_pipeline": null}
+JSON
+git init -q -b main "$FAKE/repo"
+git -C "$FAKE/repo" commit -q --allow-empty -m "no ci"
+NO_CI=$(git -C "$FAKE/repo" rev-parse HEAD)
+echo "include: []" >"$FAKE/repo/.gitlab-ci.yml"
+git -C "$FAKE/repo" add .gitlab-ci.yml
+git -C "$FAKE/repo" commit -q -m "ci"
+WITH_CI=$(git -C "$FAKE/repo" rev-parse HEAD)
+cd "$FAKE/repo" || exit 1
+LOACHBOT_PIPELINE_TIMEOUT=0 run "$WAIT_PIPELINE" mod 7 "$NO_CI"
+rc 0
+out_has "treating the project as having no CI"
+LOACHBOT_PIPELINE_TIMEOUT=0 run "$WAIT_PIPELINE" mod 7 "$(git rev-parse --short "$WITH_CI")"
+rc 8
+err_has "for $WITH_CI"
+cd "$ROOT" || exit 1
+
+t "wait-for-pipeline exits 8 while the merge request still shows the previous commit's pipeline"
+pipeline_mr success "$SHA_B"
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "success", "allow_failure": false}]
+JSON
+LOACHBOT_PIPELINE_TIMEOUT=0 run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 8
+err_has "still points at pipeline 9"
+never_called "pipelines/9/jobs"
+
+t "wait-for-pipeline takes a merged-results pipeline whose merge commit has the head as a parent"
+pipeline_mr success "$SHA_B"
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "success", "allow_failure": false}]
+JSON
+glab_is "projects/77/repository/commits/$SHA_B" <<JSON
+{"id": "$SHA_B", "parent_ids": ["cccccccccccccccccccccccccccccccccccccccc", "$SHA_A"]}
+JSON
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 0
+out_has "phpunit: success"
+
+t "wait-for-pipeline exits 8 when the pipeline is still running as the time runs out"
+pipeline_mr running
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "running", "allow_failure": false}]
+JSON
+LOACHBOT_PIPELINE_TIMEOUT=0 run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 8
+err_has "still running"
+never_called "pipelines/9/jobs"
+
+t "wait-for-pipeline exits 7 when the merge request, the pipeline or its jobs cannot be read"
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 7
+err_has "cannot read merge request !7"
+pipeline_mr success
+rm "$FAKE/glab/projects_77_pipelines_9.json"
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 7
+err_has "cannot read pipeline 9 in project 77"
+pipeline_mr success
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 7
+err_has "cannot read the jobs of pipeline 9"
+
+t "wait-for-pipeline exits 7 for a pipeline blocked on a manual job with nothing failed"
+pipeline_mr manual
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "success", "allow_failure": false},
+ {"id": 14, "name": "deploy", "status": "manual", "allow_failure": false}]
+JSON
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 7
+err_has "not passing"
+never_called "scope=finished"
+
+t "wait-for-pipeline exits 1 for a forgiven job, red behind a green pipeline, that 1.x passes"
+red_here_only
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 1
+out_has "pipeline 9 in project 77 reports success"
+out_has "cspell: failed (allow_failure) job=12"
+out_has "new:"
+out_has "cspell job=12 project=77 (passes on 1.x)"
+
+t "wait-for-pipeline exits 2 when the only failure is one 1.x already has, log for log"
+red_on_both
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 2
+out_has "phpstan: failed (allow_failure) job=11"
+out_has "pre-existing (also failing on 1.x):"
+out_lacks "new:"
+
+t "wait-for-pipeline skips the log diffs once its ceiling is spent, proving no failure old"
+red_on_both
+LOACHBOT_PIPELINE_CEILING=0 run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 1
+out_has "out of time to compare logs"
+out_has "new:"
+never_called "/trace"
+
+t "wait-for-pipeline counts every failure as new when 1.x gives it nothing to compare with"
+red_here_only
+rm "$FAKE/glab/$(key "$TARGET_PIPELINES").json"
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 1
+out_has "no finished pipeline on 1.x"
+out_has "cspell job=12 project=77"
+red_here_only
+rm "$FAKE/glab/projects_project_2Fmod_pipelines_5_jobs_per_page_100.json"
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 1
+out_has "could not compare with the target branch; every failure counts"
+out_has "cspell: failed (allow_failure) job=12"
+
+t "wait-for-pipeline reports a red job in the pipeline a green bridge triggered"
+pipeline_mr success
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "success", "allow_failure": false}]
+JSON
+glab_is "projects/77/pipelines/9/bridges?per_page=100" <<'JSON'
+[{"id": 30, "name": "downstream", "status": "success", "allow_failure": false,
+  "downstream_pipeline": {"id": 90, "project_id": 88}}]
+JSON
+glab_is "projects/88/pipelines/90/jobs?per_page=100" <<'JSON'
+[{"id": 31, "name": "nightwatch", "status": "failed", "allow_failure": false}]
+JSON
+run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 1
+out_has "downstream/nightwatch: failed job=31 project=88"
+out_has "new:"
+
+t "wait-for-pipeline refuses an empty head SHA or a wait it cannot count, reading nothing"
+pipeline_mr success
+run "$WAIT_PIPELINE" mod 7 ""
+rc 64
+LOACHBOT_PIPELINE_POLL=soon run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 64
+LOACHBOT_PIPELINE_PROBES=0 run "$WAIT_PIPELINE" mod 7 "$SHA_A"
+rc 64
+[ ! -s "$FAKE/calls" ] || broken "called glab"
+
+t "compare-to-target exits 0 with nothing failing, without reading the target branch"
+pipeline_mr success
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "failed", "allow_failure": false},
+ {"id": 13, "name": "phpunit", "status": "success", "allow_failure": false}]
+JSON
+run "$COMPARE" mod 7
+rc 0
+out_has "nothing is failing"
+never_called "scope=finished"
+
+t "compare-to-target exits 0 for a job red on both whose logs differ only in numbers and chatter"
+red_on_both
+run "$COMPARE" mod 7
+rc 0
+out_has "merge request pipeline 9 (project 77) against 1.x pipeline 5"
+out_has "pre-existing (also failing on 1.x):"
+out_has "phpstan job=11 (1.x job=21)"
+out_lacks "new:"
+
+t "compare-to-target exits 1 with the extra log lines of a job red on both, up to the cap"
+red_on_both
+job_log 77 11 <<'LOG'
+Line 12: Call to undefined method.
+Line 50: Unknown class Foo.
+Line 51: Unknown class Bar.
+Found 5 errors in 0.52s
+LOG
+LOACHBOT_COMPARE_MAX_LINES=1 run "$COMPARE" mod 7
+rc 1
+out_has "phpstan job=11 (1.x job=21)"
+out_has "phpstan job=11: 2 line(s) not in 1.x's log"
+out_has "    + Line N: Unknown class Bar."
+out_lacks "Unknown class Foo"
+
+t "compare-to-target exits 1 for a job that passes on the target, reading no log for it"
+red_here_only
+run "$COMPARE" mod 7
+rc 1
+out_has "cspell job=12 project=77 (passes on 1.x)"
+out_lacks "pre-existing (also"
+never_called "/trace"
+
+t "compare-to-target lists a job red on both as new when a log is unreadable or time is up"
+red_on_both
+rm "$FAKE/glab/projects_project_2Fmod_jobs_21_trace.json"
+run "$COMPARE" mod 7
+rc 1
+out_has "phpstan job=11 project=77: also fails on 1.x (job=21), but a log is unreadable"
+out_lacks "pre-existing (also"
+red_on_both
+: >"$FAKE/calls"
+LOACHBOT_COMPARE_BUDGET=0 run "$COMPARE" mod 7
+rc 1
+out_has "phpstan job=11 project=77: also fails on 1.x (job=21), but out of time to compare logs"
+never_called "/trace"
+
+t "compare-to-target exits 6 with every failure as new when 1.x has no pipeline that ran"
+red_on_both
+glab_is "$TARGET_PIPELINES" <<'JSON'
+[{"id": 6, "status": "canceled"}, {"id": 3, "status": "skipped"}]
+JSON
+run "$COMPARE" mod 7
+rc 6
+out_has "no finished pipeline on 1.x"
+out_has "new:"
+out_has "phpstan job=11 project=77"
+never_called "pipelines/5/jobs"
+
+t "compare-to-target exits 7 when the merge request, its pipeline or either job list is unreadable"
+run "$COMPARE" mod 7
+rc 7
+err_has "cannot read merge request !7"
+glab_is "$PIPELINE_MR" <<'JSON'
+{"iid": 7, "target_branch": "1.x", "source_project_id": 66, "head_pipeline": null}
+JSON
+run "$COMPARE" mod 7
+rc 7
+err_has "has no pipeline to compare"
+pipeline_mr failed
+run "$COMPARE" mod 7
+rc 7
+err_has "cannot read the jobs of pipeline 9"
+red_on_both
+rm "$FAKE/glab/projects_project_2Fmod_pipelines_5_jobs_per_page_100.json"
+run "$COMPARE" mod 7
+rc 7
+err_has "cannot read the jobs of pipeline 5 on 1.x"
+
+t "compare-to-target exits 7 for a pipeline that is not a success yet has no failed job"
+pipeline_mr running
+mr_jobs <<'JSON'
+[{"id": 10, "name": "phpunit", "status": "running", "allow_failure": false}]
+JSON
+run "$COMPARE" mod 7
+rc 7
+err_has "pipeline 9 is running, yet no job in it failed"
+never_called "scope=finished"
+
+# ---------------------------------------------------------------------------------------
+# drupal.org review: post-inline-comment.sh
+# ---------------------------------------------------------------------------------------
+
+INLINE=loachbot-gitlab-review/scripts/post-inline-comment.sh
+REVIEW_MR='projects/project%2Fmod/merge_requests/7'
+
+# Merge request !7 at head SHA_A, and a comment that the shell or `glab -F` would mangle.
+review_mr() {
+    glab_is "$REVIEW_MR" <<JSON
+{"iid": 7, "diff_refs": {"base_sha": "$SHA_B", "start_sha": "$SHA_B", "head_sha": "$SHA_A"}}
+JSON
+    # shellcheck disable=SC2016  # the backticks and the $ are literal: that is the test
+    printf '%s\n' '@maintainer `$title` is never escaped.' >"$FAKE/body.md"
+}
+
+t "post-inline-comment posts the body verbatim with a real JSON position, and prints the thread"
+review_mr
+glab_is "POST.$REVIEW_MR/discussions" <<'JSON'
+{"id": "d1e2f3", "notes": [{"id": 1, "type": "DiffNote"}]}
+JSON
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md"
+rc 0
+[ "$OUT" = d1e2f3 ] || broken "stdout is not the discussion id alone"
+called "api --hostname git.drupalcode.org --method POST -H Content-Type: application/json --input - $REVIEW_MR/discussions"
+# shellcheck disable=SC2016  # the backticks and the $ are literal: that is the test
+called '{"body":"@maintainer `$title` is never escaped.\n","position":{'
+called "\"base_sha\":\"$SHA_B\",\"start_sha\":\"$SHA_B\",\"head_sha\":\"$SHA_A\",\"position_type\":\"text\""
+called '"new_path":"src/Foo.php","old_path":"src/Foo.php","new_line":12}}'
+never_called "old_line"
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md" 10
+rc 0
+called '"new_line":12,"old_line":10}}'
+
+t "post-inline-comment exits 3 and posts nothing when the head moved since the review read it"
+review_mr
+run "$INLINE" mod 7 "$SHA_B" src/Foo.php 12 "$FAKE/body.md"
+rc 3
+err_has "nothing posted"
+never_called "POST"
+
+t "post-inline-comment exits 5 and posts nothing when the merge request cannot be read"
+review_mr
+rm "$FAKE/glab/$(key "$REVIEW_MR").json"
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md"
+rc 5
+glab_is "$REVIEW_MR" <<'JSON'
+{"iid": 7, "diff_refs": null}
+JSON
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md"
+rc 5
+err_has "cannot read merge request !7"
+never_called "POST"
+
+t "post-inline-comment exits 1 when GitLab rejects the position, and does not try again"
+review_mr
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md"
+rc 1
+err_has "GitLab rejected the inline position for src/Foo.php:12"
+[ -z "$OUT" ] || broken "printed a discussion id"
+[ "$(grep -c -- '--method POST' "$FAKE/calls")" -eq 1 ] || broken "did not post exactly once"
+
+t "post-inline-comment exits 1 when the thread came back without a position on the diff"
+review_mr
+glab_is "POST.$REVIEW_MR/discussions" <<'JSON'
+{"id": "d1e2f3", "notes": [{"id": 1, "type": "DiscussionNote"}]}
+JSON
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md"
+rc 1
+err_has "created without a position"
+[ -z "$OUT" ] || broken "printed a discussion id"
+
+t "post-inline-comment refuses a bad line, a short SHA or a missing body before calling anything"
+review_mr
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 0 "$FAKE/body.md"
+rc 64
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/body.md" ten
+rc 64
+run "$INLINE" mod 7 aaaaaaa src/Foo.php 12 "$FAKE/body.md"
+rc 64
+run "$INLINE" mod 7 "$SHA_A" src/Foo.php 12 "$FAKE/missing.md"
+rc 64
+[ ! -s "$FAKE/calls" ] || broken "called glab"
+
+# ---------------------------------------------------------------------------------------
+# drupal.org review: resolve-threads.sh
+# ---------------------------------------------------------------------------------------
+
+RESOLVE=loachbot-gitlab-review/scripts/resolve-threads.sh
+
+resolve_basics() {
+    glab_is "$REVIEW_MR" <<'JSON'
+{"iid": 7}
+JSON
+    glab_is user <<'JSON'
+{"id": 42, "username": "me"}
+JSON
+}
+
+# thread <id> [reply] [resolve]: an open thread the reviewer started, read from stdin
+# when given there, which accepts a reply and a resolve unless told "no".
+thread() {
+    glab_is "$REVIEW_MR/discussions/$1" <<'JSON'
+{"id": "x", "notes": [{"author": {"username": "reviewer"}, "body": "Rename this.", "resolvable": true, "resolved": false}]}
+JSON
+    [ "${2:-yes}" = no ] || echo '{"id": 2}' | glab_is "POST.$REVIEW_MR/discussions/$1/notes"
+    [ "${3:-yes}" = no ] || echo '{"id": "x"}' | glab_is "PUT.$REVIEW_MR/discussions/$1"
+}
+
+t "resolve-threads replies with the commit, then resolves, and skips a thread already resolved"
+resolve_basics
+thread t1
+glab_is "$REVIEW_MR/discussions/t2" <<'JSON'
+{"id": "t2", "notes": [{"author": {"username": "reviewer"}, "body": "Typo.", "resolvable": true, "resolved": true}]}
+JSON
+run "$RESOLVE" mod 7 abc1234 t1 t2
+rc 0
+out_has "t1: resolved"
+out_has "t2: already resolved"
+called "-X POST $REVIEW_MR/discussions/t1/notes -f body=Resolved in abc1234."
+called "-X PUT $REVIEW_MR/discussions/t1 -f resolved=true"
+[ "$(grep -n -m1 -- '-X POST' "$FAKE/calls" | cut -d: -f1)" -lt \
+    "$(grep -n -m1 -- '-X PUT' "$FAKE/calls" | cut -d: -f1)" ] || broken "resolved before replying"
+never_called "discussions/t2/notes"
+never_called "-X PUT $REVIEW_MR/discussions/t2"
+
+t "resolve-threads does not reply twice after a run that replied but could not resolve"
+resolve_basics
+thread t1
+glab_is "$REVIEW_MR/discussions/t1" <<'JSON'
+{"id": "t1", "notes": [
+  {"author": {"username": "reviewer"}, "body": "Rename this.", "resolvable": true, "resolved": false},
+  {"author": {"username": "me"}, "body": "Resolved in abc1234.", "resolvable": true, "resolved": false}]}
+JSON
+run "$RESOLVE" mod 7 abc1234 t1
+rc 0
+out_has "t1: already replied; resolving"
+out_has "t1: resolved"
+never_called "-X POST"
+called "-X PUT $REVIEW_MR/discussions/t1 -f resolved=true"
+
+t "resolve-threads sends anything but a commit SHA as the reply, verbatim"
+resolve_basics
+thread t1
+run "$RESOLVE" mod 7 "@reviewer: moved to a follow-up, see the summary" t1
+rc 0
+called "-X POST $REVIEW_MR/discussions/t1/notes -f body=@reviewer: moved to a follow-up, see the summary"
+never_called "Resolved in"
+
+t "resolve-threads exits 1 naming what is not a resolvable thread, and still resolves the rest"
+resolve_basics
+thread t3
+glab_is "$REVIEW_MR/discussions/t2" <<'JSON'
+{"id": "t2", "notes": [{"author": {"username": "reviewer"}, "body": "A plain comment.", "resolvable": false}]}
+JSON
+run "$RESOLVE" mod 7 abc1234 t1 t2 t3
+rc 1
+err_has "t1: not a resolvable thread on !7"
+err_has "t2: not a resolvable thread on !7"
+out_has "t3: resolved"
+never_called "discussions/t1/notes"
+never_called "discussions/t2/notes"
+never_called "-X PUT $REVIEW_MR/discussions/t2"
+
+t "resolve-threads never resolves a thread whose reply failed, and says when only the resolve did"
+resolve_basics
+thread t1 no
+thread t2 yes no
+run "$RESOLVE" mod 7 abc1234 t1 t2
+rc 1
+err_has "t1: reply failed"
+never_called "-X PUT $REVIEW_MR/discussions/t1"
+err_has "t2: replied, but could not resolve it"
+out_lacks "resolved"
+
+t "resolve-threads exits 5 and writes nothing when the merge request or the user cannot be read"
+thread t1
+run "$RESOLVE" mod 7 abc1234 t1
+rc 5
+err_has "cannot read merge request !7"
+glab_is "$REVIEW_MR" <<'JSON'
+{"iid": 7}
+JSON
+run "$RESOLVE" mod 7 abc1234 t1
+rc 5
+err_has "cannot read the authenticated user"
+never_called "-X POST"
+never_called "-X PUT"
+
 verdict
 echo
 if [ "$FAILED" -ne 0 ]; then
