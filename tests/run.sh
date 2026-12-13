@@ -896,7 +896,10 @@ worktree
 echo more >"$WT/more.txt"
 git -C "$WT" add more.txt
 git -C "$WT" commit -q -m more
-git -C "$WT" push -q "$FAKE/origin.git" HEAD:refs/heads/elsewhere
+# A repository of its own, as a fork is: newer git records a push to a URL that is also a
+# remote's, which would make this the pushed case above.
+git init -q --bare -b main "$FAKE/fork.git"
+git -C "$WT" push -q "$FAKE/fork.git" HEAD:refs/heads/elsewhere
 run "$TEARDOWN" "$WT"
 rc 7
 run "$TEARDOWN" "$WT" "$(git -C "$WT" rev-parse HEAD)"
