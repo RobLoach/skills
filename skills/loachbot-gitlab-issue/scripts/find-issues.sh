@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# List the open drupal.org issues you reported that this skill could pick up now, in the
-# order to take them, and say why every other candidate was passed over.
+# Pick the one drupal.org issue this run works on, from the open issues you reported,
+# and say why every candidate ahead of it was passed over.
 #
 # Usage: bash scripts/find-issues.sh [project] [<project>#<iid>...]
 #        bash scripts/find-issues.sh <project> <iid>
@@ -10,12 +10,14 @@
 # rules. Each `<project>#<iid>` in the first names one to pass over: an item an earlier
 # run in this session already handled, parked or stopped on.
 #
-# Prints one line per candidate, the first being the one to take:
-#   <kind>\t<namespace>/<project>#<iid>\tmrs=<count>\t[<labels>]\t<title>
+# Prints the pick as kind=, project=, iid=, url=, mrs=, labels= and title= lines, where
+# kind is one of:
 #
 #   resume  assigned to you, at an open state: an earlier run stopped before an MR.
 #   parked  assigned to you and `state::blocked`, and check-parked-issue.sh found
-#           replies. Whether they answer the question is the caller's to read.
+#           replies, printed after a `replies:` line, one JSON object each. Whether
+#           they answer the question is the caller's to read; when they do not, it
+#           runs this again with the issue named as one to pass over.
 #   ready   unassigned, at an open state.
 #
 # Unfinished work comes first: resume, then parked, then ready. Within a kind, issues
@@ -36,7 +38,7 @@
 #   - parked, and nobody has answered, or `state::blocked` was applied by hand.
 #
 # Exit codes:
-#   0  Candidates printed.
+#   0  Picked, and printed.
 #   5  The authenticated user or the issue search could not be read.
 #   6  Nothing to pick up: no candidates, or every one was passed over (see stderr).
 
@@ -147,7 +149,6 @@ skip() {
     echo "skipped $1: $2" >&2
 }
 
-PRINTED=0
 while IFS=$'\t' read -r KIND REF PID IID MRS BLOCKERS URL LABELS TEXT; do
     [ -n "$KIND" ] || continue
     [ "$LABELS" != - ] || LABELS=
@@ -162,10 +163,12 @@ while IFS=$'\t' read -r KIND REF PID IID MRS BLOCKERS URL LABELS TEXT; do
             ;;
     esac
 
+    ITEM_PROJECT=${REF#"$NAMESPACE/"}
+    ITEM_PROJECT=${ITEM_PROJECT%%#*}
+    REPLIES=
     if [ "$KIND" = parked ]; then
-        ITEM_PROJECT=${REF#"$NAMESPACE/"}
         RC=0
-        bash "$HERE/check-parked-issue.sh" "${ITEM_PROJECT%%#*}" "$IID" >/dev/null 2>&1 || RC=$?
+        REPLIES=$(bash "$HERE/check-parked-issue.sh" "$ITEM_PROJECT" "$IID" 2>/dev/null) || RC=$?
         case $RC in
             0) ;;
             6)
@@ -206,11 +209,13 @@ while IFS=$'\t' read -r KIND REF PID IID MRS BLOCKERS URL LABELS TEXT; do
         fi
     fi
 
-    printf '%s\t%s\tmrs=%s\t[%s]\t%s\n' "$KIND" "$REF" "$MRS" "$LABELS" "$TEXT"
-    PRINTED=$((PRINTED + 1))
+    printf 'kind=%s\nproject=%s\niid=%s\nurl=%s\nmrs=%s\nlabels=%s\ntitle=%s\n' \
+        "$KIND" "$ITEM_PROJECT" "$IID" "$URL" "$MRS" "$LABELS" "$TEXT"
+    if [ "$KIND" = parked ]; then
+        printf 'replies:\n%s\n' "$REPLIES"
+    fi
+    exit 0
 done <<<"$FOUND"
 
-if [ "$PRINTED" -eq 0 ]; then
-    echo "nothing to pick up: $SKIPPED candidate(s) passed over" >&2
-    exit 6
-fi
+echo "nothing to pick up: $SKIPPED candidate(s) passed over" >&2
+exit 6

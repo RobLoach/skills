@@ -1,6 +1,6 @@
 ---
 name: loachbot-github-planner
-description: Plan the next set of GitHub issues for a GitHub repository by reading its code, issues, PRs and releases, then propose a prioritized, sequenced plan and file the approved issues assigned to you. For drupal.org projects use loachbot-gitlab-planner instead. Use when the user wants to plan upcoming work or build a roadmap of issues for a GitHub repo, or asks to "run LoachBot Planner" or "plan issues" for one.
+description: Plan the next set of GitHub issues for a GitHub repository by reading its code, issues, PRs and releases, then propose a prioritized, sequenced plan and file the approved issues assigned to you. It files issues only; the Issue Fixer does the work. For drupal.org projects use loachbot-gitlab-planner instead. Use when the user wants to plan upcoming work or build a roadmap of issues for a GitHub repo, or asks to "run LoachBot Planner" or "plan issues" for one.
 metadata:
     author: RobLoach
     homepage: https://github.com/RobLoach/skills/blob/main/skills/loachbot-github-planner/SKILL.md
@@ -19,27 +19,19 @@ metadata:
 <!-- SHARED: conventions -->
 ## Conventions
 
-The `bash` blocks below are templates: substitute `<owner>`, `<repo>` and `<number>`, and adapt them to the repository.
+`bash` blocks are templates: replace each `<placeholder>` with a literal value, and adapt to the case at hand. Each block runs in a fresh shell, so no variable or `cd` carries over: a block prints what later ones need, and they take it as a placeholder.
 
-Each block runs in a fresh shell: variables and `cd` from an earlier block are gone, and a sub-agent may not keep the working directory either. So a step that sets something up prints it, and later blocks name it as a `<placeholder>` (`<worktree-path>`, `<pr-number>`) to replace with the literal value printed, never a shell variable.
+Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
-`<tmp>` is a per-run `mktemp -d` directory; runs may overlap, so never use a fixed `/tmp` path.
-
-Text you compose (a title, a comment, a description, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never typed inside double quotes: the shell runs anything in backticks or `$(…)` there, and Markdown is full of backticks. Text that already exists, such as a title, is read into a variable, not retyped.
-
-Longer sequences live in `scripts/` beside this `SKILL.md`, run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes.
+Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see is quicker made in the main thread. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
+Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
 
-Launch read-only sub-agents together in one message. Keep writes (`git`, builds, formatters, codegen) sequential.
-
-Sub-agents start empty, so every prompt carries: the absolute path to work in; the outcome, not a hint; constraints the code does not show; the command that proves the work; what to report (files touched, output, anything left undone); and "Do not commit, push, or open a Pull Request."
-
-Verify what matters in a report: read the diff or re-run the command. Wait for every sub-agent you launched before reporting, and tell sub-agents that launch their own helpers to do the same.
+Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
 <!-- /SHARED: sub-agents -->
 
 ## Workflow
@@ -64,7 +56,7 @@ bash <this skill's directory>/scripts/setup-plan-worktree.sh <owner> <repo>
 echo "setup-plan-worktree.sh exited $?"
 ```
 
-On **0**, note the path it prints on stdout as `<worktree-path>`, and on stderr `base=` (`<clone-path>`) and `default_branch=` (`<default-branch>`).
+On **0**, note the path it prints on stdout as `<worktree-path>`, and on stderr `base=` (`<clone-path>`).
 
 - **5** → the clone's `origin` is not `<owner>/<repo>` (e.g. a clone of a fork; stderr shows the URL). Report it and stop. Never re-point its remotes: it may be the user's own working clone.
 - Any other non-zero → stderr names the failing command. Report it and stop.
@@ -92,8 +84,6 @@ gh api "search/issues?q=repo:<owner>/<repo>+is:pr&per_page=1" --jq '.total_count
 ```
 
 If either total exceeds what its list returned, treat the list as a sample, say so when presenting the plan, and search per candidate in Step 5.
-
-Optionally triage the open queue: issues that look done or obsolete (fixed by a merged PR or commit, code since removed), and open issues worth prioritizing alongside the new plan.
 
 ### 4. Establish goals and current state
 
@@ -155,32 +145,9 @@ Present the plan ordered by return on investment, one entry per item:
     <"Blocked by <ID>", when it depends on another item>
 ```
 
-Number every list shown to the user; across repos, prefix IDs per repo (`P1`, `F1`). After the plan, list:
+Number every list shown to the user; across repos, prefix IDs per repo (`P1`, `F1`). After the plan, list **Already covered**: each candidate dropped in Step 5 with the issue or PR that covers it, so the user sees the idea was considered and where it lives.
 
-- **Already covered**: each candidate dropped in Step 5 with the issue or PR that covers it, so the user sees the idea was considered and where it lives.
-- **Triage**: any findings from Step 3.
-
-Then ask which items to:
-
-1. **File as issues** (below).
-2. **Fix directly** on the default branch.
-3. **Open PRs** for.
-
-Do **not** act on any item without explicit approval. Close a triaged issue only when approved, with a comment saying why, written to a file first: `gh issue close <number> --repo <owner>/<repo> --comment "$(cat <tmp>/why.md)"`.
-
-To fix or open PRs, give each item its own worktree off the default branch, and work in it by its literal path:
-
-```bash
-# -B: a run that stopped before cleanup left plan-<id> behind, which -b refuses.
-git -C <clone-path> worktree add -B plan-<id> <clone-path>.worktrees/plan-<id> origin/<default-branch>
-```
-
-Make one commit each, pass the project's checks, push (to the default branch, or a branch plus `gh pr create`), wait for CI green, and report the commit or PR URL. Then remove the worktree and its branch, so the next run can reuse the name:
-
-```bash
-git -C <clone-path> worktree remove <clone-path>.worktrees/plan-<id> --force
-git -C <clone-path> branch -D plan-<id>
-```
+Then ask which items to file. Do **not** file anything without explicit approval. Fixing is not this skill's: a filed issue is `loachbot-github-issue`'s to work, and other people's open issues are `loachbot-triage`'s to sort.
 
 #### Filing issues
 
@@ -208,11 +175,11 @@ Remove the plan worktree:
 git -C <clone-path> worktree remove <worktree-path> --force
 ```
 
-Report each created issue URL in plan order, and each commit or PR from Step 6. Leave the rest unfiled, and do not list unapproved items as pending. Close with what happens next: the filed issues are assigned to the user, so "run LoachBot Issues" works through them in plan order, a comment on one pulls it to the front, and one marked `Blocked by` waits for its blocker to close.
+Report each created issue URL in plan order. Leave the rest unfiled, and do not list unapproved items as pending. Close with what happens next: the filed issues are assigned to the user, so "run LoachBot Issues" works through them in plan order, a comment on one pulls it to the front, and one marked `Blocked by` waits for its blocker to close.
 
 ## Rules
 
-- Never push, open PRs, close issues, or edit the project's code until the user picks that path for named items in Step 6. Until then, nothing beyond Step 2's worktree is written locally or to the remote.
+- Write nothing but the issues the user approved in Step 6: never push, open PRs, comment on or close existing issues, or edit the project's code. Locally, nothing beyond Step 2's worktree.
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.
 <!-- /SHARED: one-run-per-clone -->

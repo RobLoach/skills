@@ -7,6 +7,9 @@
 #   gh search issues|prs     search-issues.json, search-prs.json
 #   gh pr view <n>           pr-view-<n>.json
 #   gh pr checks <n>         pr-checks-<n>.json
+#   gh pr list               pr-list.json
+#   gh repo view <repo>      repo-view.json
+#   gh pr create             prints https://github.com/o/r/pull/77, and is a write
 #
 # A missing fixture is a failed request. Every call is appended to $FAKE/calls. Writes
 # (`gh api -X POST`, `--method POST`) are recorded and succeed with `{}`.
@@ -45,6 +48,12 @@ case "${WORDS[0]:-} ${WORDS[1]:-}" in
     "search prs") NAME=search-prs ;;
     "pr view") NAME="pr-view-${WORDS[2]}" ;;
     "pr checks") NAME="pr-checks-${WORDS[2]}" ;;
+    "pr list") NAME=pr-list ;;
+    "repo view") NAME=repo-view ;;
+    "pr create")
+        echo "https://github.com/o/r/pull/77"
+        exit 0
+        ;;
     *)
         echo "fake gh: no handler for ${WORDS[*]}" >&2
         exit 1

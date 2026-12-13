@@ -55,13 +55,16 @@ bash <this skill's directory>/scripts/resolve-threads.sh <project> <iid> <commit
 - **1** → the threads named on stderr were not resolved; resolving needs the author or a maintainer. Report them.
 - **5** → the merge request, or your own user, could not be read. Report it. A rerun is safe: a thread whose last note is already your reply is resolved without replying again.
 
-Then remove the worktree, its local branch and its remote; the work is pushed:
+Then tear down the worktree:
 
+<!-- SHARED: teardown -->
 ```bash
-cd "${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}/drupalcode/<project>"
-git worktree remove <worktree-path> --force
-git branch -D mr-<iid>
-git remote remove fork-mr-<iid>
+bash <this skill's directory>/scripts/teardown-worktree.sh <worktree-path>
 ```
+
+- **0** → the worktree, its local branch and its fork remote are gone.
+- **7** → kept, and stderr says why: usually commits that were never pushed. Leave it, and tell the user where it is.
+- Any other non-zero → stderr names the git command that failed. Report it; remove nothing by hand.
+<!-- /SHARED: teardown -->
 
 Report each finding fixed with its commit, each thread resolved, and any finding or thread left as it was and why. The head commit has moved, so the review's marker no longer matches it: a later `find-reviews.sh` lists the merge request as `reviewed=stale`, which is right.

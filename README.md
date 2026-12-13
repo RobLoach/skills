@@ -74,12 +74,12 @@ To update them later: `gh skills update --all`.
 
 ### GitHub Planner
 
-Reads a repository, learns its goals, and proposes a numbered, prioritized plan. Pick items to file as issues, fix directly on the default branch, or open as Pull Requests. It can also triage the existing issue queue, and plan several repositories at once.
+Reads a repository, learns its goals, and proposes a numbered, prioritized plan. Pick the items to file as issues; the Issue Fixer works them from there. It can plan several repositories at once.
 
 ```
 Run LoachBot Planner
 Plan some issues for my most popular repo
-Plan pntr_physfs and pntr_pixelfont, then make PRs for P1 and F2
+Plan pntr_physfs and pntr_pixelfont, then file P1 and F2
 ```
 
 ### GitHub Issue Fixer

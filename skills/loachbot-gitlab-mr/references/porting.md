@@ -43,14 +43,14 @@ A number after `iid=` is the new merge request's `<iid>`; anything else means it
 
 Then Steps 4 and 6 on the new merge request, in `<port-worktree-path>`. It still pushes to `fork-mr-<iid>`, the original's remote on the same fork, with `<fork-branch>` now `<issue-ref>-<branch>` and `<remote-sha>` the `pushed=` printed above.
 
-Clean up both worktrees, since setup also made `mr-<iid>`:
+Tear down both worktrees, since setup also made `mr-<iid>`. The port goes first, while the remote it was pushed to still exists:
 
 ```bash
-cd "${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}/drupalcode/<project>"
-git worktree remove <port-worktree-path> --force
-git worktree remove "$PWD.worktrees/mr-<iid>" --force
-git branch -D port-<iid>-<branch> mr-<iid>
-git remote remove fork-mr-<iid>
+for WT in <port-worktree-path> "${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}/drupalcode/<project>.worktrees/mr-<iid>"; do
+    bash <this skill's directory>/scripts/teardown-worktree.sh "$WT" || echo "teardown-worktree.sh exit $? for $WT"
+done
 ```
+
+Exit **7** means that worktree was kept, and stderr says why: usually commits that were never pushed. Leave it, and tell the user where it is. Any other non-zero means a git command failed: report it, and remove nothing by hand.
 
 For a big forward-port, first triage the candidate commits (already on the target, applies cleanly, needs adapting, not applicable) in parallel read-only sub-agents, one per slice, then cherry-pick only what they cleared.

@@ -20,7 +20,7 @@ and changes nothing on either service.
 - `glab`, authenticated for `git.drupalcode.org`
   (`glab auth status --hostname git.drupalcode.org`), for drupal.org.
 
-Run the scripts from this skill's directory. A service whose CLI is missing or logged out
+A service whose CLI is missing or logged out
 is reported as not checked, never as empty.
 
 ## Step 1: Read both services
@@ -28,7 +28,7 @@ is reported as not checked, never as empty.
 Run each of the two whose CLI is installed, in parallel.
 
 ```bash
-bash scripts/github-status.sh
+bash <this skill's directory>/scripts/github-status.sh
 ```
 
 Add `<owner>/<repo>` to look at one repository when the user named one.
@@ -39,7 +39,7 @@ Add `<owner>/<repo>` to look at one repository when the user named one.
 - **6** - nothing of yours is open on GitHub. Say so in one line.
 
 ```bash
-bash scripts/gitlab-status.sh
+bash <this skill's directory>/scripts/gitlab-status.sh
 ```
 
 - **0** - one line per item, in the same four columns.

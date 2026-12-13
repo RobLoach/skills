@@ -93,6 +93,13 @@ down here rather than left to be rediscovered:
   table says `5`. The two CI waiters and `compare-to-target.sh` share a second family: `1` failures this branch introduced, `2`
   only failures the target already had, `7` no verdict, `8` still pending, `9` usable
   with a warning.
+- **A write with an order, a lease or a guard is a script's job.** Parking (`park.sh`,
+  `park-mr.sh`), pushing a fix and opening its Pull Request or merge request
+  (`push-fix.sh`, `open-mr.sh`) and removing a worktree (`teardown-worktree.sh`) each
+  have a step that must come first or a read that must not fail open. Written out as a
+  `bash` block, that logic is retyped by the agent every run and tested by nobody.
+  `teardown-worktree.sh` is the only thing that removes a run's worktree: it keeps one
+  whose commits are on no remote, which a forced `git worktree remove` would not.
 - **Picking is a script's job.** `pick-issue.sh`, `pick-pr.sh`, `find-issues.sh`,
   `pick-mr.sh` and `find-reviews.sh` apply the ordering and every skip rule, and print a
   `skipped <ref>: <reason>` line on stderr for each candidate passed over. The agent
@@ -121,6 +128,7 @@ down here rather than left to be rediscovered:
   by renaming to ` (Needs Info)`; `loachbot-gitlab-issue` parks with a `state::blocked`
   label, because an issue in somebody else's queue is not a title to rewrite. The three
   share a 0/5/6 contract but not an implementation. Each script's header says which it is.
+  `park.sh` and `park-mr.sh` do the parking for the first two, and `--lift` undoes it.
   `loachbot-status` recognises both, so a new way to park needs a line there.
 
 ## Tests

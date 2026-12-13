@@ -13,49 +13,29 @@ metadata:
 
 - `glab auth status --hostname git.drupalcode.org` succeeds; if not, report it and stop (`glab auth login --hostname git.drupalcode.org` fixes it).
 - `jq` on `PATH`; the scripts parse JSON with it.
-- Paths assume the `project/` namespace; set `LOACHBOT_GITLAB_NAMESPACE=sandbox` for sandboxes. `LOACHBOT_GITLAB_HOST` points the scripts at another GitLab; the commands written out here assume `git.drupalcode.org`.
+- `<project>` is a machine name like `ai_ckeditor`, never `project/ai_ckeditor`, and `<namespace>` is `project`; set `LOACHBOT_GITLAB_NAMESPACE=sandbox` for sandboxes. `LOACHBOT_GITLAB_HOST` points the scripts at another GitLab; the commands written out here assume `git.drupalcode.org`.
 <!-- /SHARED: gitlab-prerequisites -->
 - [`drupalorg`](https://github.com/mglaman/drupalorg-cli) on `PATH` is optional; this skill cannot work on queues that never moved to GitLab (Drupal core among them) either way.
 - SSH access to `git.drupal.org`, for pushes to issue forks, and git 2.38 or later.
 - Clones and worktrees go in `~/Projects` (created if missing); `LOACHBOT_PROJECTS_DIR` overrides it.
 
-<!-- SHARED: gitlab-conventions -->
+<!-- SHARED: conventions -->
 ## Conventions
 
-`bash` blocks are templates: substitute `<project>` (a machine name like `ai_ckeditor`, never `project/ai_ckeditor`), `<namespace>` (`project`, or `LOACHBOT_GITLAB_NAMESPACE`) and the other `<placeholders>`, and adapt to the case at hand.
+`bash` blocks are templates: replace each `<placeholder>` with a literal value, and adapt to the case at hand. Each block runs in a fresh shell, so no variable or `cd` carries over: a block prints what later ones need, and they take it as a placeholder.
 
-Scripts live in `scripts/` beside this file, run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes.
+Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
-`<tmp>` is a per-run `mktemp -d` directory; runs may overlap, so never use a fixed `/tmp` path.
-
-Each block runs in a fresh shell, and a sub-agent may start in another directory, so no variable or `cd` carries from one block to the next. A block whose result is needed later prints it (`WT=…`, `MR_IID=…`); later blocks take that printed literal as a placeholder, as in `git -C <worktree-path> …`.
-
-Text you compose (a title, a comment, a description, a commit message) reaches a command through a file or a quoted heredoc (`<<'EOF'`), never typed inside double quotes: the shell runs anything in backticks or `$(…)` there, and Markdown is full of backticks. Text that already exists, such as a title, is read into a variable, not retyped.
-<!-- /SHARED: gitlab-conventions -->
+Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
+<!-- /SHARED: conventions -->
 
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate work that is more than a look: reading across several files, a change that needs a build or a test run, questions that can be answered side by side. A change you can already see is quicker made in the main thread. Either way the main thread picks the work, runs `gh`/`glab` and `git`, and reports to the user.
+Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
 
-Launch read-only sub-agents together in one message. Keep writes (`git`, builds, formatters, codegen) sequential.
-
-Sub-agents start empty, so every prompt carries: the absolute path to work in; the outcome, not a hint; constraints the code does not show; the command that proves the work; what to report (files touched, output, anything left undone); and "Do not commit, push, or open a Pull Request."
-
-Verify what matters in a report: read the diff or re-run the command. Wait for every sub-agent you launched before reporting, and tell sub-agents that launch their own helpers to do the same.
+Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
 <!-- /SHARED: sub-agents -->
-
-<!-- SHARED: repeated-runs -->
-## Repeated runs
-
-When the user asks for several runs ("five times", "until there aren't any left", "a sub-agent for each"):
-
-1. Run them one at a time: search results lag, so overlapping runs pick the same item.
-2. Keep a list of every item a run ended on, whatever the outcome, and hand it to the next run's pick as items to pass over; a run that stops without parking leaves its item looking untouched.
-3. With sub-agents, launch each run's only after the previous one has reported. Its prompt carries the skill name and arguments, "Follow the skill from Step 1", that list, and "Wait for your own sub-agents to finish before reporting".
-4. Stop early on "Nothing to do".
-5. Finish with one table (run, item, the run's closing line, link, what is waiting on the user), then the passed-over items that wait on the user, once each, and how many runs completed out of how many asked.
-<!-- /SHARED: repeated-runs -->
 
 <!-- SHARED: closing-lines -->
 ## How a run ends
@@ -78,24 +58,7 @@ Under a Parked or Stopped line, say where the work stands: what is pushed, what 
 
 - **Two hostnames, one service.** The API is at `git.drupalcode.org`; git is at `git.drupal.org`. Each fails on the other's host, so take remote URLs from the API's `ssh_url_to_repo` instead of composing them.
 - **Two repositories per merge request**: it targets `project/<project>`, but its branch lives in the fork `issue/<project>-<issue-iid>`; push to the fork.
-- **The pipeline may be on the fork or the parent project.** Use `head_pipeline.project_id` from a single-merge-request read (fall back to `source_project_id`); the wrong one returns a flat `404`.
-- **A green pipeline can hide red jobs**: never match on job names; read each job's `allow_failure` and treat a forgiven failure as a failure.
-
-### The issue lives in one of two places
-
-Never try both GitLab and drupal.org and keep whichever answers. `read-issue.sh` decides the world first, then interprets the number:
-
-```bash
-bash <this skill's directory>/scripts/read-issue.sh <project> <issue-ref>
-```
-
-It returns one JSON object either way (`source`, `title`, `status`, `actionable`, `writable`, `url`, `labels`, `description`). Act on its exit code:
-
-- **0** → read. `actionable: false` means fixed, closed, postponed or already reviewed-and-tested: leave it alone. `writable: false` means `/do:` cannot be posted, so hand back to the user instead.
-- **5** → unreadable in this project's world. Report it; do **not** try the other world.
-- **7** → read, but it belongs to a different project, so the number was read in the wrong world. Report it and discard the result.
-
-Two `glab api` habits: `-f` sends a plain string while `-F` types its value and reads `@path` as a file's contents; `--paginate` prints one JSON array per page, so merge them with `jq -s 'add'`.
+- **`glab api`**: `-f` sends a plain string, while `-F` reads `@path` as a file's contents; `--paginate` prints one JSON array per page, so merge them with `jq -s 'add'`.
 <!-- /SHARED: drupal-gotchas -->
 
 There are no personal forks: everyone pushes to the issue's one shared fork, and an existing branch there is somebody's work in progress, so Step 4 continues the newest one. Drupalbot's `/do:fork` and `/do:access` create it and grant push access; `ensure-fork.sh` posts and waits.
@@ -112,7 +75,7 @@ One script judges every candidate by the same rules, whether the user named it o
 bash <this skill's directory>/scripts/find-issues.sh <project> <issue-iid>
 ```
 
-- **0** → it can be picked up; its kind reads as below.
+- **0** → it can be picked up; the pick reads as below.
 - **6** → it cannot, and the `skipped` line on stderr says why: closed, held by somebody else, not at a state that waits on code, or it has an open merge request, which is `loachbot-gitlab-mr`'s work. Report that and stop.
 - **5** → it could not be read. A queue that never moved to GitLab fails the same way, so run the `read-issue.sh` read further down to tell which, then report it and stop.
 
@@ -124,20 +87,13 @@ bash <this skill's directory>/scripts/find-issues.sh [<project>] [<project>#<iid
 
 Every `skipped` line on stderr says why an issue was passed over (an open merge request; blocked by an open issue; parked with no answer); keep them for the closing report.
 
-- **0** → candidates in the order to take them (kinds and state allowlist in the script's header); take the first.
+- **0** → picked: `kind=`, `project=`, `iid=`, `url=` and `title=` (the order and the state allowlist are in the script's header).
 - **6** → nothing to pick up. End on "Nothing to do", with the `skipped` lines that wait on the user.
 - **5** → the search could not be read. Report it and stop.
 
-A `resume` is an earlier run's claim with no merge request yet: **skip Step 2** for it.
+`kind=resume` is an earlier run's claim with no merge request yet: **skip Step 2** for it.
 
-A `parked` issue was parked by an earlier run's Step 8 question and has replies since. Read them:
-
-```bash
-bash <this skill's directory>/scripts/check-parked-issue.sh <project> <issue-iid>
-```
-
-- **0** → replies printed. If they answer the question, take the issue: they clarify Step 3. If not, pass it over, say so, and take the next candidate — do **not** ask again.
-- **6** or **5** → no reply, or no parking question to measure against: it changed since the pick. Pass it over.
+`kind=parked` was parked by an earlier run's Step 8 question, and the `replies:` under the pick are what has been said since. If they answer the question, take the issue: they clarify Step 3. If not, do **not** ask again: run the pick again with this issue added to the ones to pass over, and say so in the closing report.
 
 Read the picked issue for Step 3:
 
@@ -264,7 +220,7 @@ git -C <worktree-path> push --force-with-lease="refs/heads/<fork-branch>:<remote
 `<fork-remote>` is the `remote=` setup printed. Each later push in this run (a CI fix) uses the same command with `<remote-sha>` replaced by the last `pushed=` value, so it is leased against your own push. If the lease is refused, somebody else pushed since: end as Stopped and say so, never fetch and retry; the next run builds on their work.
 <!-- /SHARED: gitlab-push -->
 
-Write the title and the description to files:
+Write the title and the description to files, then find the branch's open merge request or open one:
 
 ```bash
 cat > <tmp>/mr-title.txt <<'EOF'
@@ -277,33 +233,12 @@ Closes #<issue-iid>
 
 AI-Generated: Yes
 EOF
+bash <this skill's directory>/scripts/open-mr.sh <project> <issue-iid> <fork-branch> <target-branch> <tmp>/mr-title.txt <tmp>/mr-description.md
 ```
 
-Find an existing merge request for the branch, or create one **on the fork** with `target_project_id` set to the project (created on the project, it merges the project into itself). Nothing is created unless the lookup and both ids were read, so a failed read never opens a duplicate or a fork-into-itself merge request:
-
-```bash
-set -o pipefail
-TARGET_ID=$(glab api --hostname git.drupalcode.org "projects/<namespace>%2F<project>" | jq -r '.id // empty') || TARGET_ID=
-FORK_ID=$(jq -r '.fork_id // empty' <tmp>/fork.json) || FORK_ID=
-OPEN=$(glab api --hostname git.drupalcode.org \
-    "projects/<namespace>%2F<project>/merge_requests?source_branch=<fork-branch>&state=opened") || OPEN=
-MR_IID=$(printf '%s' "${OPEN:-null}" | jq -r '.[0].iid // empty' 2>/dev/null) || MR_IID=
-
-if [ -n "$OPEN" ] && [ -z "$MR_IID" ] && [[ $TARGET_ID =~ ^[0-9]+$ && $FORK_ID =~ ^[0-9]+$ ]]; then
-    MR_IID=$(glab api --hostname git.drupalcode.org -X POST "projects/$FORK_ID/merge_requests" \
-        -f "source_branch=<fork-branch>" \
-        -f "target_branch=<target-branch>" \
-        -f "target_project_id=$TARGET_ID" \
-        -f "title=$(cat <tmp>/mr-title.txt)" \
-        -F "description=@<tmp>/mr-description.md" |
-        jq -r '.iid // empty') || MR_IID=
-fi
-echo "MR_IID=$MR_IID"
-```
-
-A number after `MR_IID=` is `<mr-iid>` from here on. Anything else means a read or the create failed: report it and stop, without retrying the create blindly (it may have landed; a later run's lookup finds it).
-
-Not a draft: reviewers go by the issue's `state::` label, and nobody reviews a draft.
+- **0** → `mr_iid=` is `<mr-iid>` from here on.
+- **5** → a read failed, and nothing was created. Report it and stop.
+- Any other non-zero → the create was not confirmed. Report it and stop, without retrying: it may have landed, and a later run's lookup finds it.
 
 ### 7. Make every job green
 
@@ -317,12 +252,10 @@ Run it with a 10-minute tool timeout (600000 ms): it waits up to `LOACHBOT_PIPEL
 Act on its exit code:
 
 - **0** → every job passed, or the commit configures no CI. Its output says which: with "treating the project as having no CI", nothing verified the change, and the handback says so instead of "the pipeline is green". Continue.
-- **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating per [Sub-agents](#sub-agents) with the worktree path and the proving command; at most two fix-and-push attempts, then park per *When it's unclear*. `+` lines are a log diff with numbers masked: a lead, not a verdict.
+- **1** → `new:` lists what this branch introduced. **Fix all of it, forgiven or not**, delegating per [Sub-agents](#sub-agents) with the worktree path and the proving command; at most two fix-and-push attempts, then park per *When it's unclear*. `+` lines are a log diff with numbers masked: a lead, not a verdict. A job failing on both branches whose logs could not be compared is listed here too, since it cannot be proven pre-existing.
 - **2** → every failure also fails on the target branch. Fix nothing and work around nothing (skipped tests, baseline entries, `allow_failure` edits); name them as pre-existing in the handback instead of "the pipeline is green".
 - **7** → the pipeline could not be read, or it ended other than success with no failed job to show for it (a blocking manual job, a canceled run, a downstream pipeline it cannot read). Unknown is not passing: end as Stopped with the URL.
 - **8** → still running, or no pipeline has appeared yet, when the call ended. Run it again; after three runs, end as Stopped with the pending jobs and the URL, without handing back.
-
-The split comes from `scripts/compare-to-target.sh`: its **1**, **6** (no target pipeline) and **7** all surface here as **1**. A job failing on both branches whose logs could not be compared (unreadable, or out of time) is listed as new, since it cannot be proven pre-existing.
 
 Read a failing job's log before guessing from its name, from the pipeline project the wait prints (it may be the parent, not the fork):
 
@@ -354,7 +287,7 @@ EOF
 )"
 ```
 
-Stay assigned and set no other state label; `check-parked-issue.sh` finds the comment again in Step 1. A parked issue stays this skill's even once it has a merge request: the question was asked here, so the answer is read here, and `loachbot-gitlab-mr` leaves a merge request alone while its issue is `state::blocked`.
+Stay assigned and set no other state label; Step 1's pick finds the comment again. A parked issue stays this skill's even once it has a merge request: the question was asked here, so the answer is read here, and `loachbot-gitlab-mr` leaves a merge request alone while its issue is `state::blocked`.
 
 Remove the worktree as in Step 9, and end on a Parked line.
 
@@ -391,14 +324,17 @@ bash <this skill's directory>/scripts/confirm-handback.sh <project> <issue-iid>
 - **6** → not both within the wait. Tell the user and point at the issue; do **not** post again.
 - **5** → your own user could not be read, so nothing was confirmed. Tell the user to check the issue by hand; do **not** post again.
 
-Remove the worktree, its local branch and its remote, after tearing down anything [references/local-tests.md](references/local-tests.md) had you start:
+Tear down the worktree, after stopping anything [references/local-tests.md](references/local-tests.md) had you start:
 
+<!-- SHARED: teardown -->
 ```bash
-cd "${LOACHBOT_PROJECTS_DIR:-$HOME/Projects}/drupalcode/<project>"
-git worktree remove <worktree-path> --force
-git branch -D issue-<issue-iid>
-git remote remove fork-issue-<issue-iid>
+bash <this skill's directory>/scripts/teardown-worktree.sh <worktree-path>
 ```
+
+- **0** → the worktree, its local branch and its fork remote are gone.
+- **7** → kept, and stderr says why: usually commits that were never pushed. Leave it, and tell the user where it is.
+- Any other non-zero → stderr names the git command that failed. Report it; remove nothing by hand.
+<!-- /SHARED: teardown -->
 
 ### 10. Tell the user what is left
 
@@ -421,7 +357,7 @@ List only what is outstanding; only the first two appear every run.
 
 ## Rules
 
-- One issue per run; for more, see [Repeated runs](#repeated-runs).
+- One issue per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Push to the issue's `fork-issue-<issue-iid>` remote, never to `upstream`, and never with a force other than a `--force-with-lease` against a SHA you noted.
 - Never rewrite or revert another contributor's commits; a conflict with their work is a Step 8 park.
 - All git operations run in the issue's worktree, never the base clone.
@@ -432,7 +368,7 @@ List only what is outstanding; only the first two appear every run.
 <!-- /SHARED: ai-disclosure -->
 - Never set `state::rtbc`, never approve, and never merge.
 <!-- SHARED: worktree-cleanup -->
-- Remove the worktree when the run ends, however it ends, after stopping anything the run started for testing (a DDEV project, a container). The one exception is a worktree holding commits that were never pushed: leave it, and tell the user where it is.
+- Tear the worktree down when the run ends, however it ends, after stopping anything the run started for testing (a DDEV project, a container). Only through `teardown-worktree.sh`, never by hand: what it keeps holds commits that were never pushed.
 <!-- /SHARED: worktree-cleanup -->
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.

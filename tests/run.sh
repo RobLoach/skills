@@ -337,7 +337,7 @@ issue() {
             created_at: "2026-01-\($day)T00:00:00Z", updated_at: "2026-02-\($day)T00:00:00Z"}'
 }
 
-t "find-issues orders resume, then ready oldest first, and explains each skip"
+t "find-issues picks a resume, then the oldest ready issue, and explains each skip"
 gitlab_user
 {
     issue 5 05 0 0 '[]' '[]' ''
@@ -356,10 +356,20 @@ glab_is "projects/10/issues/3" <<'JSON'
 JSON
 run "$FIND_ISSUES"
 rc 0
-line_has 1 "resume	project/foo#7"
-line_has 2 "ready	project/foo#3	mrs=0	[category::bug]	Issue 3"
-line_has 3 "ready	project/foo#5	mrs=0	[]	Issue 5"
-out_lacks "foo#9"
+line_has 1 "kind=resume"
+out_has "project=foo"
+out_has "iid=7"
+out_has "title=Issue 7"
+out_lacks "iid=3"
+# With the resume passed over, the oldest ready issue is next, and the skips are explained.
+run "$FIND_ISSUES" foo#7
+rc 0
+line_has 1 "kind=ready"
+out_has "iid=3"
+out_has "labels=category::bug"
+err_has "skipped project/foo#7: already seen in this session"
+run "$FIND_ISSUES" foo#7 foo#3 foo#5
+rc 6
 err_has "skipped project/foo#6: has an open merge request, project/foo!2"
 err_has "skipped project/foo#8: blocked by #3 (opened)"
 
@@ -371,7 +381,7 @@ gitlab_user
 } | jq -s '.' | glab_is "$ISSUE_SEARCH"
 run "$FIND_ISSUES"
 rc 0
-line_has 1 "project/foo#5"
+out_has "iid=5"
 
 t "find-issues says why a named issue cannot be picked up"
 gitlab_user
@@ -385,7 +395,7 @@ gitlab_user
 run "$FIND_ISSUES"
 rc 5
 
-t "find-issues lists a parked issue only once it has a reply, merge request or not"
+t "find-issues picks a parked issue only once it has a reply, and prints the replies"
 gitlab_user
 issue 4 04 1 1 '["state::blocked"]' '["me"]' '' | jq -s '.' | glab_is "$ISSUE_SEARCH"
 NOTES='projects/project%2Ffoo/issues/4/notes?sort=asc&order_by=created_at&per_page=100'
@@ -403,7 +413,11 @@ glab_is "$NOTES" <<'JSON'
 JSON
 run "$FIND_ISSUES"
 rc 0
-line_has 1 "parked	project/foo#4	mrs=1"
+line_has 1 "kind=parked"
+out_has "mrs=1"
+out_has "replies:"
+out_has '"author":"maintainer"'
+out_lacks "Which branch?"
 
 # ---------------------------------------------------------------------------------------
 # GitLab: claim-issue.sh, confirm-handback.sh
@@ -818,6 +832,277 @@ git -C "$FAKE/projects/o/mine" commit -q --allow-empty -m one
 git -C "$FAKE/projects/o/mine" branch -q issue-5
 run "$CLEANUP"
 rc 6
+
+# ---------------------------------------------------------------------------------------
+# Teardown, parking, pushing and opening: the writes a run ends on
+# ---------------------------------------------------------------------------------------
+
+TEARDOWN=loachbot-github-issue/scripts/teardown-worktree.sh
+
+# A base clone with one worktree on fix/issue-1, carrying one commit that is on origin.
+worktree() {
+    BASE="$FAKE/projects/o/r"
+    WT="$BASE.worktrees/issue-1"
+    git init -q --bare -b main "$FAKE/origin.git"
+    git clone -q "$FAKE/origin.git" "$BASE" 2>/dev/null
+    echo one >"$BASE/one.txt"
+    git -C "$BASE" add one.txt
+    git -C "$BASE" commit -q -m one
+    git -C "$BASE" push -q origin HEAD:main
+    git -C "$BASE" worktree add -q -b fix/issue-1 "$WT" origin/main
+    echo fix >"$WT/fix.txt"
+    git -C "$WT" add fix.txt
+    git -C "$WT" commit -q -m fix
+    git -C "$WT" push -q origin HEAD:refs/heads/fix/issue-1
+}
+
+t "teardown removes a pushed worktree, its branch and its fork remote"
+worktree
+git -C "$BASE" remote add fork-issue-1 "$FAKE/origin.git"
+echo stray >"$WT/stray.txt"
+run "$TEARDOWN" "$WT"
+rc 0
+[ ! -d "$WT" ] || broken "worktree still there"
+[ -z "$(git -C "$BASE" branch --list fix/issue-1)" ] || broken "branch still there"
+[ "$(git -C "$BASE" remote | tr '\n' ' ')" = "origin " ] || broken "fork remote still there"
+run "$TEARDOWN" "$WT"
+rc 0
+
+t "teardown keeps a worktree with a commit on no remote, and changes nothing"
+worktree
+echo more >"$WT/more.txt"
+git -C "$WT" add more.txt
+git -C "$WT" commit -q -m more
+run "$TEARDOWN" "$WT"
+rc 7
+err_has "1 commit(s) on no remote"
+[ -f "$WT/more.txt" ] || broken "removed unpushed work"
+[ -n "$(git -C "$BASE" branch --list fix/issue-1)" ] || broken "deleted the branch"
+
+t "teardown removes a worktree that was rebased and never pushed: copies are not work"
+worktree
+echo two >"$BASE/two.txt"
+git -C "$BASE" add two.txt
+git -C "$BASE" commit -q -m two
+git -C "$BASE" push -q origin HEAD:main
+git -C "$WT" rebase -q origin/main
+[ "$(git -C "$WT" rev-parse HEAD)" != "$(git -C "$WT" rev-parse origin/fix/issue-1)" ] || broken "the rebase rewrote nothing"
+run "$TEARDOWN" "$WT"
+rc 0
+[ ! -d "$WT" ] || broken "worktree still there"
+
+t "teardown takes the pushed SHA for a push to a URL, which leaves no tracking ref"
+worktree
+echo more >"$WT/more.txt"
+git -C "$WT" add more.txt
+git -C "$WT" commit -q -m more
+git -C "$WT" push -q "$FAKE/origin.git" HEAD:refs/heads/elsewhere
+run "$TEARDOWN" "$WT"
+rc 7
+run "$TEARDOWN" "$WT" "$(git -C "$WT" rev-parse HEAD)"
+rc 0
+
+t "teardown will not touch a directory that is not a run's worktree"
+worktree
+run "$TEARDOWN" "$BASE"
+rc 7
+[ -d "$BASE/.git" ] || broken "removed the base clone"
+mkdir -p "$FAKE/elsewhere.worktrees/x"
+run "$TEARDOWN" "$FAKE/elsewhere.worktrees/x"
+rc 7
+
+PARK=loachbot-github-issue/scripts/park.sh
+
+t "park posts the question with its marker, then renames, in that order"
+gh_is "repos/o/r/issues/3" <<'JSON'
+{"title": "Parser `breaks`"}
+JSON
+echo "Which parser?" >"$FAKE/question.md"
+run "$PARK" o r 3 "$FAKE/question.md"
+rc 0
+# shellcheck disable=SC2016  # the backticks are the title, kept literal on purpose
+out_has 'title=Parser `breaks` (Needs Info)'
+[ "$(grep -n -m1 -- '-X POST repos/o/r/issues/3/comments' "$FAKE/calls" | cut -d: -f1)" -lt \
+    "$(grep -n -m1 -- '-X PATCH repos/o/r/issues/3' "$FAKE/calls" | cut -d: -f1)" ] || broken "renamed before asking"
+# shellcheck disable=SC2016
+called 'title=Parser `breaks` (Needs Info)'
+
+t "park posts nothing when the title cannot be read, and --lift only renames"
+echo "Which parser?" >"$FAKE/question.md"
+run "$PARK" o r 3 "$FAKE/question.md"
+rc 5
+never_called "-X POST"
+never_called "-X PATCH"
+gh_is "repos/o/r/issues/3" <<'JSON'
+{"title": "Parser breaks (Needs Info)"}
+JSON
+run "$PARK" o r 3 --lift
+rc 0
+out_has "title=Parser breaks"
+out_lacks "Needs Info"
+called "-X PATCH repos/o/r/issues/3 -f title=Parser breaks"
+never_called "-X POST"
+
+PUSH_FIX=loachbot-github-issue/scripts/push-fix.sh
+
+# A worktree on fix/issue-1 with nothing of its own yet, and the files a push needs.
+unpushed_fix() {
+    BASE="$FAKE/projects/o/r"
+    WT="$BASE.worktrees/issue-1"
+    git init -q --bare -b main "$FAKE/origin.git"
+    git clone -q "$FAKE/origin.git" "$BASE" 2>/dev/null
+    git -C "$BASE" commit -q --allow-empty -m one
+    git -C "$BASE" push -q origin HEAD:main
+    git -C "$BASE" worktree add -q -b fix/issue-1 "$WT" origin/main
+    echo "Fix the parser" >"$FAKE/message.txt"
+    echo "Fixes #1" >"$FAKE/body.md"
+    gh_is repo-view <<'JSON'
+{"defaultBranchRef": {"name": "main"}}
+JSON
+    gh_is pr-list <<'JSON'
+[]
+JSON
+}
+
+t "push-fix commits what is staged, pushes the issue branch and opens a Pull Request"
+unpushed_fix
+echo fix >"$WT/fix.txt"
+git -C "$WT" add fix.txt
+run "$PUSH_FIX" o r 1 "$WT" "$FAKE/message.txt" "$FAKE/body.md"
+rc 0
+out_has "pushed=$(git -C "$WT" rev-parse HEAD)"
+out_has "pr_number=77"
+[ "$(git -C "$WT" log -1 --format=%s)" = "Fix the parser" ] || broken "wrong commit message"
+[ "$(git -C "$BASE" ls-remote origin refs/heads/fix/issue-1 | cut -f1)" = "$(git -C "$WT" rev-parse HEAD)" ] || broken "not pushed"
+called "gh pr create --repo o/r --head fix/issue-1 --base main --title Fix the parser"
+
+t "push-fix reuses an open Pull Request, and pushes a resumed branch with nothing staged"
+unpushed_fix
+echo fix >"$WT/fix.txt"
+git -C "$WT" add fix.txt
+git -C "$WT" commit -q -m earlier
+gh_is pr-list <<'JSON'
+[{"number": 12, "isCrossRepository": true}, {"number": 9, "isCrossRepository": false}]
+JSON
+run "$PUSH_FIX" o r 1 "$WT" "$FAKE/message.txt" "$FAKE/body.md"
+rc 0
+out_has "pr_number=9"
+never_called "gh pr create"
+
+t "push-fix exits 6 with nothing staged and no commits, and pushes nothing"
+unpushed_fix
+run "$PUSH_FIX" o r 1 "$WT" "$FAKE/message.txt" "$FAKE/body.md"
+rc 6
+[ -z "$(git -C "$BASE" ls-remote origin refs/heads/fix/issue-1)" ] || broken "pushed an empty branch"
+never_called "gh pr"
+
+t "push-fix exits 3 when somebody else pushed, and 7 off the issue's branch"
+unpushed_fix
+git -C "$BASE" push -q origin origin/main:refs/heads/fix/issue-1
+echo fix >"$WT/fix.txt"
+git -C "$WT" add fix.txt
+run "$PUSH_FIX" o r 1 "$WT" "$FAKE/message.txt" "$FAKE/body.md"
+rc 3
+never_called "gh pr"
+git -C "$WT" checkout -q -b something-else
+run "$PUSH_FIX" o r 1 "$WT" "$FAKE/message.txt" "$FAKE/body.md"
+rc 7
+
+t "push-fix exits 5, not a duplicate Pull Request, when the open ones cannot be listed"
+unpushed_fix
+rm "$FAKE/gh/pr-list.json"
+echo fix >"$WT/fix.txt"
+git -C "$WT" add fix.txt
+run "$PUSH_FIX" o r 1 "$WT" "$FAKE/message.txt" "$FAKE/body.md"
+rc 5
+out_has "pushed="
+never_called "gh pr create"
+
+PARK_MR=loachbot-gitlab-mr/scripts/park-mr.sh
+
+t "park-mr asks in a note that is not resolvable, discloses AI, then renames"
+glab_is "projects/project%2Ffoo/merge_requests/23" <<'JSON'
+{"title": "Issue #5: Fix it"}
+JSON
+echo "Which branch?" >"$FAKE/question.md"
+run "$PARK_MR" foo 23 "$FAKE/question.md"
+rc 0
+out_has "title=Issue #5: Fix it (Needs Info)"
+called "glab mr note create 23 -R git.drupalcode.org/project/foo --resolvable=false -m Which branch?"
+called "AI-Generated: Yes"
+[ "$(grep -n -m1 'mr note create' "$FAKE/calls" | cut -d: -f1)" -lt \
+    "$(grep -n -m1 'mr update' "$FAKE/calls" | cut -d: -f1)" ] || broken "renamed before asking"
+
+t "park-mr posts nothing when the title cannot be read, and --lift only renames"
+echo "Which branch?" >"$FAKE/question.md"
+run "$PARK_MR" foo 23 "$FAKE/question.md"
+rc 5
+never_called "mr note"
+never_called "mr update"
+glab_is "projects/project%2Ffoo/merge_requests/23" <<'JSON'
+{"title": "Issue #5: Fix it (Needs Info)"}
+JSON
+run "$PARK_MR" foo 23 --lift
+rc 0
+called "glab mr update 23 -R git.drupalcode.org/project/foo --title Issue #5: Fix it"
+never_called "Needs Info"
+never_called "mr note"
+
+OPEN_MR=loachbot-gitlab-issue/scripts/open-mr.sh
+OPEN_MRS='projects/project%2Ffoo/merge_requests?source_branch=5-fix&state=opened'
+
+mr_basics() {
+    glab_is "projects/project%2Ffoo" <<'JSON'
+{"id": 10}
+JSON
+    glab_is "projects/issue%2Ffoo-5" <<'JSON'
+{"id": 20}
+JSON
+    echo "Issue #5: Fix it" >"$FAKE/title.txt"
+    printf 'Fixes it.\n\nAI-Generated: Yes\n' >"$FAKE/description.md"
+}
+
+t "open-mr creates the merge request on the fork, targeting the project"
+mr_basics
+glab_is "$OPEN_MRS" <<'JSON'
+[]
+JSON
+glab_is "POST.projects/20/merge_requests" <<'JSON'
+{"iid": 31}
+JSON
+run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+rc 0
+out_has "mr_iid=31"
+out_has "created=true"
+called "-X POST projects/20/merge_requests -f source_branch=5-fix -f target_branch=1.x -f target_project_id=10"
+
+t "open-mr reuses the branch's open merge request"
+mr_basics
+glab_is "$OPEN_MRS" <<'JSON'
+[{"iid": 30}]
+JSON
+run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+rc 0
+out_has "mr_iid=30"
+out_has "created=false"
+never_called "-X POST"
+
+t "open-mr creates nothing when a read fails, and does not call an unconfirmed create done"
+mr_basics
+run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+rc 5
+never_called "-X POST"
+rm "$FAKE/glab/projects_issue_2Ffoo-5.json"
+glab_is "$OPEN_MRS" <<'JSON'
+[]
+JSON
+run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+rc 5
+never_called "-X POST"
+mr_basics
+run "$OPEN_MR" foo 5 5-fix 1.x "$FAKE/title.txt" "$FAKE/description.md"
+rc 1
+err_has "may have landed"
 
 # ---------------------------------------------------------------------------------------
 # Triage: github-untriaged.sh, gitlab-untriaged.sh
