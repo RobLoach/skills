@@ -25,6 +25,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -68,7 +70,6 @@ bash <this skill's directory>/scripts/find-reviews.sh [<project>!<iid>...]
 
 - **0** → merge requests still to review, most recently updated first; take the first. `reviewed=stale` means you reviewed an earlier commit and the author has pushed since: review what changed, and say in the summary that it follows an earlier review.
 - **6** → none waiting on you, or every one already reviewed at its current commit (the `skipped` lines on stderr). End on "Nothing to do".
-- **5** → the search could not be read. Report it and stop.
 
 If the author is you, review it when asked, but open the summary by saying you wrote it, so nobody mistakes it for an independent sign-off.
 
@@ -77,8 +78,6 @@ If the author is you, review it when asked, but open the summary by saying you w
 ```bash
 bash <this skill's directory>/scripts/review-context.sh <project> <iid> > <tmp>/review.json
 ```
-
-Exit **5** means the merge request could not be read: report it and stop.
 
 Read the existing threads before forming any opinion, so you don't repeat an earlier review:
 

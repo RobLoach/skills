@@ -26,6 +26,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -89,7 +91,6 @@ bash <this skill's directory>/scripts/pick-mr.sh <project> <iid> > <tmp>/mr.json
 
 - **0** → picked; read it below.
 - **6** → it is not to be touched, and the `skipped` line on stderr says why: parked with no answer yet, its issue settled (RTBC, fixed, closed or postponed, where a force-push would reset the status) or `state::blocked`, its branch in the project itself, or its issue unreadable. That last one is why Drupal core needs `drupalorg`: the read fails closed, so a settled issue is never missed. Report it and stop.
-- **5** → it could not be read. Report it and stop.
 
 **Otherwise**, search your open merge requests. Pass `<project>` when the user asked for one, or when the working directory is a drupal.org checkout. Each trailing `<project>!<iid>` names an item to pass over: one this session already ended a run on. It reads every open merge request's jobs, about a second each.
 
@@ -99,7 +100,6 @@ bash <this skill's directory>/scripts/pick-mr.sh [<project>] [<project>!<iid>...
 
 - **0** → picked; read it below.
 - **6** → nothing needs work: no open merge requests, none failing or conflicting, or every candidate passed over. End on "Nothing to do".
-- **5** → the search could not be read. Report it and stop.
 
 Every `skipped` line on stderr says why a merge request was passed over; count them for the closing report. Then read the pick:
 
@@ -118,7 +118,6 @@ jq -r '"\(.ref) by \(.author) mine=\(.mine) draft=\(.draft) parked=\(.parked)",
     jq -r '.replies[] | "=== \(.author) \(.created_at)\n\(.body)\n"' <tmp>/mr.json
     bash <this skill's directory>/scripts/park-mr.sh <project> <iid> --lift
     ```
-    Exit **5**, or any other non-zero, means the title is unchanged: report it and stop.
 
 Report the URL immediately:
 
@@ -156,7 +155,6 @@ Its stderr carries `remote=fork-mr-<iid>` (`<fork-remote>`, the merge request's 
 - **3** → the rebase conflicted and was aborted. `WT=` is empty: `<worktree-path>` is the path above. Redo it by hand, below, and resolve it only if the conflict is mechanical and you can say exactly why your resolution is right; conflicting logic you did not write is a Step 5 park. Never keep working in a half-rebased worktree.
 - **4** → another live worktree has the branch, or an earlier run's worktree or branch holds commits on no remote; stderr names it. Report it and stop, never removing it by hand: it may be the only copy of somebody's work. `loachbot-cleanup` clears what is safe to lose.
 - **7** → the branch lives in the project itself, not a fork, so pushing would rewrite the canonical repository. Report it and stop.
-- Any other non-zero → stderr names what failed. Report it and stop.
 
 To resolve a conflict by hand:
 
@@ -181,8 +179,6 @@ bash <this skill's directory>/scripts/push-fork.sh <worktree-path> <fork-remote>
 
 - **0** → pushed. Note `pushed=`.
 - **3** → somebody else pushed since. Stop and say so, never fetch and retry; the next run builds on their work.
-- **7** → `<fork-remote>` is not a fork remote of this clone, and nothing was pushed. Report it and stop.
-- Any other non-zero → git's message is on stderr. Report it and stop.
 <!-- /SHARED: gitlab-push -->
 
 ```bash
@@ -231,7 +227,6 @@ bash <this skill's directory>/scripts/park-mr.sh <project> <iid> <tmp>/question.
 It posts the question as a note that is not resolvable, so it never counts as an open thread in Step 6, then appends ` (Needs Info)` to the title. The issue's state labels stay as they are.
 
 - **0** → parked. Tear down the worktree as in Step 6, and end on a Parked line.
-- **5** → the title could not be read, and nothing was posted. Report it and stop.
 - Any other non-zero → a write failed, and stderr says whether the question was posted. Report it and stop; never run it again, which would post the question twice.
 
 ### 6. Hand it back

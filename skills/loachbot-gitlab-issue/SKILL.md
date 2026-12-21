@@ -26,6 +26,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -103,7 +105,6 @@ Every `skipped` line on stderr says why an issue was passed over (an open merge 
 
 - **0** → picked: `kind=`, `project=`, `iid=`, `url=` and `title=` (the order and the state allowlist are in the script's header).
 - **6** → nothing to pick up. End on "Nothing to do".
-- **5** → the search could not be read. Report it and stop.
 
 `kind=resume` is an earlier run's claim with no merge request yet: **skip Step 2** for it.
 
@@ -116,7 +117,7 @@ bash <this skill's directory>/scripts/read-issue.sh <project> <issue-iid> > <tmp
 jq -r '"\(.source) \(.status) writable=\(.writable)"' <tmp>/issue.json
 ```
 
-`source: "drupal.org"` means the queue never moved to GitLab and there is no `/do:` path to claim it: say so, point the user at `loachbot-gitlab-mr` for an existing merge request, and stop. Exit **5** means it could not be read: report it and stop. Exit **7** means the number belongs to another project: report it and stop.
+`source: "drupal.org"` means the queue never moved to GitLab and there is no `/do:` path to claim it: say so, point the user at `loachbot-gitlab-mr` for an existing merge request, and stop.
 
 If the issue was parked, lift the park first:
 
@@ -140,7 +141,6 @@ Run it with a 10-minute tool timeout (600000 ms): it waits up to 8 minutes for d
 - **0** → it's yours. Continue.
 - **7** → claimed by somebody else since the search; nothing posted. Return to Step 1 for the next candidate.
 - **6** → posted (or the post failed and may have landed anyway), but drupalbot never acted. End as Stopped with the issue URL; do not post again or start work.
-- **5** → the issue could not be read. Report it and stop.
 
 Report the URL immediately:
 
@@ -176,7 +176,6 @@ Run it with a 10-minute tool timeout (600000 ms): it waits up to 8 minutes for d
 
 - **0** → fork exists and is writable. Continue.
 - **6** → a `/do:` command was posted (or its post failed and may have landed anyway), but drupalbot never acted, or the fork it made never finished importing. End as Stopped with the issue URL; do not ask again. A later run picks it up as a `resume`.
-- **5** → the project, the issue or its fork could not be read, or an existing fork never finished importing; nothing was posted. Report it and stop.
 
 Then take a worktree at `~/Projects/drupalcode/<project>.worktrees/issue-<issue-iid>`:
 
@@ -196,7 +195,6 @@ Its stderr carries `remote=fork-issue-<issue-iid>`, `fork_branch=` (`<fork-branc
     ```
 - **4** — another live worktree has the branch, or an earlier run's worktree or branch holds commits on no remote; stderr names it. Report it and stop, never removing it by hand: it may be the only copy of somebody's work. `loachbot-cleanup` clears what is safe to lose.
 - **5** — the fork branch carries other contributors' commits (named on stderr) and conflicts with the target branch. Rebasing would rewrite their work: park per Step 8, naming the branch and the conflict.
-- Any other non-zero — stderr names what failed. Report it and stop; do not force through it.
 
 `resumed=true` means work already exists: read it (`git -C <worktree-path> log upstream/<target-branch>..HEAD`) and build on it. `rebased=false` means it carries other contributors' commits and was left unrebased on purpose: add commits on top, and never rebase, squash or amend theirs.
 
@@ -231,8 +229,6 @@ bash <this skill's directory>/scripts/push-fork.sh <worktree-path> <fork-remote>
 
 - **0** → pushed. Note `pushed=`.
 - **3** → somebody else pushed since. Stop and say so, never fetch and retry; the next run builds on their work.
-- **7** → `<fork-remote>` is not a fork remote of this clone, and nothing was pushed. Report it and stop.
-- Any other non-zero → git's message is on stderr. Report it and stop.
 <!-- /SHARED: gitlab-push -->
 
 Write the title and the description to files, then find the branch's open merge request or open one:
@@ -254,7 +250,6 @@ bash <this skill's directory>/scripts/open-mr.sh <project> <fork-id> <fork-branc
 `<fork-id>` is the `id=` Step 4 printed.
 
 - **0** → `mr_iid=` is `<mr-iid>` from here on.
-- **5** → a read failed, and nothing was created. Report it and stop.
 - Any other non-zero → the create was not confirmed. Report it and stop, without retrying: it may have landed, and a later run's lookup finds it.
 
 ### 7. Make every job green

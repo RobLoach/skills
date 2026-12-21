@@ -26,7 +26,7 @@ The printed `WT=` is `<port-worktree-path>`. Resolve conflicts by Step 3's rule:
 bash <this skill's directory>/scripts/push-fork.sh <port-worktree-path> fork-mr-<iid> <issue-ref>-<branch>
 ```
 
-Exit **0** prints `pushed=`. Exit **3** means that branch already exists on the fork, and **7** that the remote is missing: report it and stop, as for any other non-zero.
+Exit **0** prints `pushed=`.
 
 ```bash
 jq -r '.title + " (<branch>)"' <tmp>/mr.json > <tmp>/mr-title.txt
@@ -35,7 +35,6 @@ bash <this skill's directory>/scripts/open-mr.sh <project> <source-project-id> <
 ```
 
 - **0** → `mr_iid=` is the new merge request's `<iid>`.
-- **5** → a read failed, and nothing was created. Report it and stop.
 - Any other non-zero → the create was not confirmed. Report it and stop, without retrying: it may have landed.
 
 Then Steps 4 and 6 on the new merge request, in `<port-worktree-path>`. It still pushes to `fork-mr-<iid>`, the original's remote on the same fork, with `<fork-branch>` now `<issue-ref>-<branch>` and `<remote-sha>` the `pushed=` printed above.

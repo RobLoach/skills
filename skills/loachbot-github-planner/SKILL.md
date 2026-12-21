@@ -23,6 +23,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -90,7 +92,6 @@ echo "setup-plan-worktree.sh exited $?"
 On **0**, note the path it prints on stdout as `<worktree-path>`, and on stderr `base=` (`<clone-path>`).
 
 - **5** → the clone's `origin` is not `<owner>/<repo>` (e.g. a clone of a fork; stderr shows the URL). Report it and stop. Never re-point its remotes: it may be the user's own working clone.
-- Any other non-zero → stderr names the failing command. Report it and stop.
 
 ### 3. Get acquainted with the project
 

@@ -26,6 +26,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -108,7 +110,6 @@ echo "setup-plan-worktree.sh exit $RC WT=$WT"
 On **0**, the printed `WT=` is the `<worktree-path>` the reads below work in. Act on the printed exit code:
 
 - **5** → the project could not be read. Check the machine name and namespace (a sandbox needs `LOACHBOT_GITLAB_NAMESPACE=sandbox`), then report it and stop.
-- Any other non-zero → report the failing git command from stderr and stop.
 
 ### 3. Read the queue, the releases and the labels
 
@@ -119,10 +120,6 @@ bash <this skill's directory>/scripts/project-context.sh <project> > <tmp>/plan-
 jq -r '"\(.path) default=\(.default_branch) queue=\(.issue_queue) open=\(.open_issues_count) capped=\(.capped) read_errors=\(.read_errors | join(","))"' \
     <tmp>/plan-context.json
 ```
-
-Act on its exit code:
-
-- **5** → the project could not be read on the API host. Report it and stop.
 
 Then branch on `issue_queue`:
 
@@ -247,7 +244,6 @@ On **0**, stdout has one `<n> <url> iid=<iid> labels=<kept>` line per item, and 
 
 - **1** → a create or a label note failed; stderr names it. Report the items stdout lists as filed. For a failed create, look at the queue for the item before running the script again: it may have landed, and a second run files whatever has no `<n>.filed`. A failed label note is never retried: tell the user which labels to set by hand.
 - **3** → the plan directory is malformed (a gap in the numbering, an empty title or body, a `Blocked by item` that is not earlier). Nothing was posted; fix the files and run it again.
-- **5** → the project or its labels could not be read. Nothing was posted; report it and stop.
 - **6** → the queue is on drupal.org, not GitLab. Nothing was posted; hand the plan over as below.
 
 When Step 3 reported `issue_queue: "drupal.org"`, there is nothing to POST to. Hand the approved issues to the user as ready-to-paste summaries and point them at the form:

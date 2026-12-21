@@ -16,7 +16,7 @@ Checks, per skill:
     carried by at least two scripts, and identical wherever they appear
   * a script's `Exit codes:` block lists exactly the codes it really exits with
   * a skill's documents say what to do about every exit code a script can hand back,
-    at every place the script is called
+    at every place the script is called, unless its SKILL.md states the default rule
   * document sections marked `<!-- SHARED: -->` are well-formed, paired, unnested, used
     by at least two documents, and identical wherever they appear
   * README.md names every skill as `/<name>`, and its `#anchor` links resolve
@@ -500,6 +500,12 @@ def check_exit_codes(skill_dirs: list[Path]) -> None:
                     fail(script, f"documents exit {code}, which it never raises")
 
 
+# The sentence, in the shared `conventions` section, that tells the agent what to do about
+# an exit code its call site does not list. check_handled_exit_codes looks for it verbatim,
+# so rewording it here and in the skills must happen together.
+DEFAULT_EXIT_RULE = "An exit code not listed where its script runs means the script could not do its job"
+
+
 def check_handled_exit_codes(skill_dirs: list[Path]) -> None:
     """Every exit code a script can hand back must be one SKILL.md tells the agent to act on.
 
@@ -524,8 +530,15 @@ def check_handled_exit_codes(skill_dirs: list[Path]) -> None:
     The same two escapes as above apply, per region and for the same reasons: a region
     saying "any other non-zero" has covered everything by definition, and a script that
     passes another command's code through can hand back codes no list could enumerate.
+
+    A skill whose SKILL.md states DEFAULT_EXIT_RULE (the shared `conventions` section
+    does) has covered every code a call site leaves unlisted: report and stop is said
+    once there, so the bullets beside each call are only the codes that do something
+    else. A skill without it still needs every code beside every call.
     """
     for skill_dir in skill_dirs:
+        if DEFAULT_EXIT_RULE in (skill_dir / "SKILL.md").read_text():
+            continue
         regions: dict[str, list[tuple[str, str]]] = {}
         names = {script.name for script in (skill_dir / "scripts").glob("*.sh")}
         for doc in documents(skill_dir):

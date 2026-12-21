@@ -15,7 +15,6 @@ Its stderr carries `remote=fork-mr-<iid>` (`<fork-remote>`, the merge request's 
 - **3** → the rebase conflicted and was aborted. Leave it to `loachbot-gitlab-mr`; report it and stop.
 - **7** → the branch lives in the project itself, not a fork, so pushing would rewrite the canonical repository. Report it and stop.
 - **4** → another live worktree has the branch, or an earlier run's worktree or branch holds commits on no remote; stderr names it. Report it and stop, never removing it by hand: it may be the only copy of somebody's work. `loachbot-cleanup` clears what is safe to lose.
-- Any other non-zero → stderr names what failed. Report it and stop.
 
 Fix only the findings the user picked, by their review number. One commit per finding when asked, each message written to a file and committed with `git -C <worktree-path> commit -F <tmp>/commit-message.txt`, as `Issue #<issue-ref>: <the finding, briefly>`. Then push and wait for every job, forgiven ones included.
 
@@ -28,8 +27,6 @@ bash <this skill's directory>/scripts/push-fork.sh <worktree-path> <fork-remote>
 
 - **0** → pushed. Note `pushed=`.
 - **3** → somebody else pushed since. Stop and say so, never fetch and retry; the next run builds on their work.
-- **7** → `<fork-remote>` is not a fork remote of this clone, and nothing was pushed. Report it and stop.
-- Any other non-zero → git's message is on stderr. Report it and stop.
 <!-- /SHARED: gitlab-push -->
 
 ```bash

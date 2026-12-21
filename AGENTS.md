@@ -69,7 +69,15 @@ down here rather than left to be rediscovered:
   `./<name>.sh`) is a call site too, while a bare name in prose is only a mention; codes count as `**4**`, in a bullet or in prose. Handling a code at one
   call site does not cover another call of the same script, so a second call of a
   template needs its own bullets, or "Any other non-zero", which covers everything
-  unlisted in that region only.
+  unlisted in that region only. A skill whose `SKILL.md` carries the default rule (in
+  the shared `conventions` section: a code not listed where its script runs means relay
+  stderr, report it and stop) is exempt: there, list a code beside a call only when it
+  does something else — park, retry, continue, skip, or a warning such as "never run it
+  again". A bullet that only says "report it and stop" restates the default; leave it
+  out. The validator matches the rule's opening sentence verbatim (`DEFAULT_EXIT_RULE`),
+  so reword it there and in every skill together. `loachbot-triage`, `loachbot-status`
+  and `loachbot-cleanup` do not carry it, so every code still needs a line at every
+  call site there.
 - **`README.md` lists every skill, and anchors resolve.** Each skill must appear as
   `/<name>` (the slash command list). In `README.md`, each `SKILL.md` and each reference
   file, every `](#anchor)` must match a heading of the same file by GitHub's slug rules:
