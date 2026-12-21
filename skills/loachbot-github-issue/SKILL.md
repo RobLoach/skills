@@ -47,7 +47,7 @@ End on one report in this shape, leaving out any line with nothing to say:
 >
 > Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
 >
-> Verified: \<the `report:` line the CI wait printed, verbatim\>
+> Verified: \<what ran locally and how it ended, or that nothing could; then the `report:` line the CI wait printed, verbatim\>
 >
 > \<this skill's own lines, from its report step\>
 >
@@ -143,7 +143,17 @@ On **0** or **9**, note three printed values for the blocks below: the worktree 
 - Any other non-zero → stderr names the failing command. Report it and stop; do not force through.
 <!-- /SHARED: github-worktree-exit-9 -->
 
-Make the change, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the command that proves the fix. Test where possible, then review `git status --short` and stage only the files the fix meant to change: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them.
+Make the change, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the command that proves the fix.
+
+<!-- SHARED: reproduce-first -->
+For a bug, reproduce it first: write a test that fails for the reason reported, or find one that already does, then fix until it passes. Commit that test with the fix when the project has a test suite. When it has none, reproduce the bug by hand and say how in `Verified`, rather than adding test infrastructure.
+<!-- /SHARED: reproduce-first -->
+
+<!-- SHARED: verify-locally -->
+Before pushing, prove it in the worktree with the project's own checks, whichever exist: a `verify` skill (`.claude/skills/verify/SKILL.md`; follow it), the repo's own `check.sh` under `scripts/`, or a test command documented in `README`, `CONTRIBUTING`, `AGENTS.md`, `CLAUDE.md` or the package manifest's scripts. Fix what this change broke; a failure the base branch has too is not this run's to fix, but name it. If none exists, `Verified` says so rather than that tests passed.
+<!-- /SHARED: verify-locally -->
+
+Then review `git status --short` and stage only the files the fix meant to change: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them.
 
 Write the commit message, which is also the Pull Request's title, and the Pull Request's body. Then stage, and let the script commit, push and make sure a PR exists:
 

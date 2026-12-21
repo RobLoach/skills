@@ -50,7 +50,7 @@ End on one report in this shape, leaving out any line with nothing to say:
 >
 > Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
 >
-> Verified: \<the `report:` line the CI wait printed, verbatim\>
+> Verified: \<what ran locally and how it ended, or that nothing could; then the `report:` line the CI wait printed, verbatim\>
 >
 > \<this skill's own lines, from its report step\>
 >
