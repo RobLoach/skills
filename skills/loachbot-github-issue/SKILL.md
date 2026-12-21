@@ -145,6 +145,10 @@ On **0** or **9**, note three printed values for the blocks below: the worktree 
 
 Make the change, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the command that proves the fix. Test where possible, then review `git status --short` and stage only the files the fix meant to change: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them.
 
+<!-- SHARED: fresh-review -->
+With the change staged, and once per run before the first push, launch one fresh sub-agent that did not write it to review `git -C <worktree-path> diff --cached` against what was asked (the issue, or the feedback). It changes nothing, and reports only findings with `path:line` evidence: blocking problems first, then at most five suggestions. Fix each blocking finding and re-stage; put each suggestion you chose not to apply on the report's `Left out:` line.
+<!-- /SHARED: fresh-review -->
+
 Write the commit message, which is also the Pull Request's title, and the Pull Request's body. Then stage, and let the script commit, push and make sure a PR exists:
 
 ```bash

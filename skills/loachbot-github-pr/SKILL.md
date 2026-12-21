@@ -157,7 +157,13 @@ On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path
 
 Address every comment from Step 2, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the proving command; independent comments can run side by side. Keep a note per comment of how it ended (the commit that handled it, why no change was needed, or why it is left for the user): Step 7 reports it.
 
-Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Then stage, and let the script commit and push to the PR's head:
+Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them.
+
+<!-- SHARED: fresh-review -->
+With the change staged, and once per run before the first push, launch one fresh sub-agent that did not write it to review `git -C <worktree-path> diff --cached` against what was asked (the issue, or the feedback). It changes nothing, and reports only findings with `path:line` evidence: blocking problems first, then at most five suggestions. Fix each blocking finding and re-stage; put each suggestion you chose not to apply on the report's `Left out:` line.
+<!-- /SHARED: fresh-review -->
+
+Then let the script commit and push to the PR's head:
 
 ```bash
 cat > <tmp>/commit-message.txt <<'EOF'
@@ -238,6 +244,8 @@ End per [How a run ends](#how-a-run-ends). `Done` links the Pull Request, and `N
 > - \<comment `html_url`\>: handled in \<short sha\>
 > - \<comment `html_url`\>: no change needed, \<why\>
 > - \<comment `html_url`\>: left for you, \<why\>
+>
+> Left out: \<one line per review suggestion you chose not to apply\>
 
 ## Rules
 
