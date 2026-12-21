@@ -132,8 +132,7 @@ down here rather than left to be rediscovered:
   it: "the pipeline is green" is otherwise the sentence most easily said of a pipeline
   with forgiven failures, or of a project with no CI. The four fixers share one report
   shape (`closing-lines`): outcome, `Next`, `Changed`, `Verified`, the skill's own
-  lines, then a count of what else waits on the user. Every skill carries the
-  `plain-report` rule, and `log-run.sh` keeps one line per run in
+  lines, then a count of what else waits on the user. `log-run.sh` keeps one line per run in
   `<projects dir>/.loachbot/runs.tsv` for `loachbot-status` to read.
 - **Say what a run must not do.** Each skill's `Rules` section bounds it: what it may post,
   what it may push to, what it may never set. New behaviour usually needs a new rule.

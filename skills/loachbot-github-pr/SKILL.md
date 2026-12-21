@@ -29,9 +29,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: closing-lines -->
@@ -123,7 +121,7 @@ bash <this skill's directory>/scripts/fetch-feedback.sh <owner> <repo> <number>
 
 Review summaries take no reactions; treat them as context. Address comments with `handled: false` (not yet 🚀'd). Handled comments stay binding: if one said a change is not needed, do not reintroduce it. For a resumed `(Needs Info)` PR, apply Step 1's replies to the comments they answer.
 
-If there is nothing to address after all (no un-🚀'd comment, and no review summary with `on_head: true`), somebody reacted since the pick. Do **not** mark it ready: say why it was skipped, and return to Step 1 with this PR added to the ones to pass over.
+If there is nothing to address after all (no un-🚀'd comment, and no review summary with `on_head: true`), somebody reacted since the pick. Do not mark it ready: say why it was skipped, and return to Step 1 with this PR added to the ones to pass over.
 
 What the comments refer to in the code is read in Step 4, once Step 3 has made a worktree.
 
@@ -189,7 +187,7 @@ gh api "repos/<owner>/<repo>/pulls/comments/<comment_id>/reactions" \
     --method POST --field content="rocket"
 ```
 
-Leave comments needing human judgment or a design decision unreacted and move on. If **all** need it, [park](#parking) the PR.
+Leave comments needing human judgment or a design decision unreacted and move on. If all need it, [park](#parking) the PR.
 
 If the work deviates from the PR title or body, update them to match, from files: `gh pr edit <number> --repo <owner>/<repo> --title "$(cat <tmp>/pr-title.txt)" --body-file <tmp>/pr-body.md`.
 
@@ -241,9 +239,6 @@ End per [How a run ends](#how-a-run-ends). `Done` links the Pull Request, and `N
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - One Pull Request per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Never post comments except the single [parking](#parking) question and a reply linking a PR opened in another repository (Step 4); otherwise only react, rename, and update the PR title or body to match the work (Step 4).
 - Run all git operations for a PR inside its worktree; never `git checkout`, `gh pr checkout` or commit in the base clone, which stays on the default branch.

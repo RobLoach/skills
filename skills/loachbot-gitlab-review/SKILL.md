@@ -31,9 +31,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: drupal-gotchas -->
@@ -126,22 +124,17 @@ glab api --hostname git.drupalcode.org \
 
 A file flagged `too_large` or `collapsed` comes with an empty `diff`, which is not "nothing to review". Diff it yourself from the two raw files, `ref=<base-sha>` against `ref=<head-sha>`, with `diff -u`; a new or deleted file has only one side. If even that is too large to read, say in the summary which files went unreviewed.
 
-For a diff of more than a few files, split the review across sub-agents by *concern*, not file, launched together per [Sub-agents](#sub-agents). A reasonable default is one each for correctness, Drupal API conventions, tests and security, each given the diff and the Step 3 summary.
+For a diff of more than a few files, split the review across [sub-agents](#sub-agents) by *concern*, not file. A reasonable default is one each for correctness, Drupal API conventions, tests and security, each given the diff and the Step 3 summary.
 
 Beyond ordinary code review, check:
 
 - **Scope**: unrelated lint fixes, formatting sweeps and version bumps belong in their own issue; saying so is a legitimate finding.
 - **`*.info.yml`**: `core_version_requirement` covers the target branch; dependencies use `project:module`; no `version` key in contrib (drupal.org adds it on packaging).
 - **`composer.json`**: constraints agree with `core_version_requirement`; anything new is actually required.
-- **Services**: constructor injection, not `\Drupal::` in classes that can take a container; new services declared in `*.services.yml` with their dependencies.
-- **Translation**: user-facing strings go through `t()` or `StringTranslationTrait`, with placeholders, not concatenation.
-- **Access and input**: routes carry `_permission`, `_entity_access` or `_custom_access`; queries are parameterized; no user input reaches `#markup` unescaped.
-- **Render and cache**: render arrays over raw markup, with `#cache` contexts and tags matching what the output varies on.
+- **Cache**: `#cache` contexts and tags match what the output varies on.
 - **Config**: new keys have schema in `config/schema/`; a shape change to existing config comes with a `hook_update_N`.
-- **Hooks**: correct implementation name, and the `#[Hook]` attribute where the target branch supports it.
-- **Tests**: new behaviour is covered, extending the right base class.
+- **Hooks**: the `#[Hook]` attribute only where the target branch supports it.
 - **Deprecations**: nothing the target branch has deprecated or the next major removes.
-- **Leftovers**: no `dpm()`, `kint()`, `var_dump()`, `dd()`, commented-out blocks or `@todo` without an issue number.
 
 ### 5. Read the pipeline, not the badge
 
@@ -227,7 +220,7 @@ The verdict is one of "Needs work" (something blocks), "Looks good, with suggest
 
 ### 7. Hand it back
 
-Only when something blocks, and only when `writable` was `true` in Step 2, move the issue to needs-work. The `/do:` lines are drupal.org bot commands, so post them **verbatim**:
+Only when something blocks, and only when `writable` was `true` in Step 2, move the issue to needs-work. The `/do:` lines are drupal.org bot commands, so post them verbatim:
 
 ```bash
 glab issue note <issue-ref> -R git.drupalcode.org/<namespace>/<project> -m "$(cat <<'EOF'
@@ -242,7 +235,7 @@ EOF
 
 A drupal.org-only issue has no `/do:` path, so do not attempt this: report the findings, link the issue's `url`, and leave the status change to the user.
 
-When nothing blocks, **stop**. Do not set `state::rtbc`, approve or merge: say nothing blocks and let the user decide.
+When nothing blocks, stop. Do not set `state::rtbc`, approve or merge: say nothing blocks and let the user decide.
 
 ### 8. Fix it, when asked
 
@@ -277,9 +270,6 @@ EOF
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - Review exactly one merge request per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Read-only against git unless Step 8 is requested: never clone, check out, push, rebase or merge; everything goes through the API, so it may run alongside any other LoachBot run.
 <!-- SHARED: one-run-per-clone -->

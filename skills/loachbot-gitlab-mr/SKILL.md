@@ -32,9 +32,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: closing-lines -->
@@ -253,7 +251,7 @@ Then, in this order:
 - `draft=true` and `mine=true` → mark it ready before the handback: `glab mr update <iid> --ready -R git.drupalcode.org/<namespace>/<project>`. `draft=true` and `mine=false` → leave it a draft, the author's call, and say so in the handback.
 - `issue_assigned_to_me=true` → an earlier `loachbot-gitlab-issue` run stopped before its handback, so this comment is the only one the issue gets. Include `/do:unassign me`, and open with what that handback would have said: the link to the merge request, and two or three sentences on the approach and what a reviewer should look at first. Otherwise leave `/do:unassign me` out.
 
-Post the handback in **one comment**. The `/do:` lines are drupalbot commands: post them **verbatim**, not as GitLab quick actions:
+Post the handback in one comment. The `/do:` lines are drupalbot commands: post them verbatim, not as GitLab quick actions:
 
 ```bash
 glab issue note <issue-ref> -R git.drupalcode.org/<namespace>/<project> -m "$(cat <<'EOF'
@@ -282,8 +280,8 @@ bash <this skill's directory>/scripts/confirm-handback.sh <project> <issue-ref>
 ```
 
 - **0** → at `state::needsReview`, and not assigned to you. Continue.
-- **6** → not both within the wait. Tell the user and point at the issue; do **not** post again.
-- **5** → your own user could not be read, so nothing was confirmed. Tell the user to check the issue by hand; do **not** post again.
+- **6** → not both within the wait. Tell the user and point at the issue; do not post again.
+- **5** → your own user could not be read, so nothing was confirmed. Tell the user to check the issue by hand; do not post again.
 
 Tear down the worktree, after stopping anything [references/local-tests.md](references/local-tests.md) had you start (after a port, use the teardown in [references/porting.md](references/porting.md) instead):
 
@@ -317,9 +315,6 @@ For "a new merge request doing what !\<iid\> does, but targeting \<branch\>", or
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - One merge request per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Push to the merge request's `fork-mr-<iid>` remote, never `upstream`. A `--force-with-lease` against a SHA you noted is the only acceptable force.
 - Never push a rebase that fixed nothing, unless the user asked for that merge request or for a rebase.

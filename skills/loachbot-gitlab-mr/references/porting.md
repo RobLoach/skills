@@ -20,7 +20,7 @@ git worktree add -b port-<iid>-<branch> "$WT" upstream/<branch> &&
     git -C "$WT" cherry-pick -x <oldest-sha>^..<newest-sha>
 ```
 
-The printed `WT=` is `<port-worktree-path>`. Resolve conflicts by Step 3's rule: mechanical only, else ask per Step 5. Then push a new branch and open the merge request **on the fork** (`source_project_id=` from Step 1's pick), targeting the project. The title is the original's, read from the pick, not retyped:
+The printed `WT=` is `<port-worktree-path>`. Resolve conflicts by Step 3's rule: mechanical only, else ask per Step 5. Then push a new branch and open the merge request on the fork (`source_project_id=` from Step 1's pick), targeting the project. The title is the original's, read from the pick, not retyped:
 
 ```bash
 bash <this skill's directory>/scripts/push-fork.sh <port-worktree-path> fork-mr-<iid> <issue-ref>-<branch>

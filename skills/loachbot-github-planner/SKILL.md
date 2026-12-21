@@ -29,9 +29,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: plan-findings -->
@@ -94,16 +92,13 @@ On **0**, note the path it prints on stdout as `<worktree-path>`, and on stderr 
 
 ### 3. Get acquainted with the project
 
-Orientation first, cheap and in the main thread or one sub-agent: enough to know what the project is for and where things live.
+Orientation first, cheap and in the main thread or one sub-agent: the docs, manifests, layout, recent history and releases, enough to know what the project is for and where things live. Then the issues, Pull Requests and milestones:
 
-- `README.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `docs/` if present
-- Manifests (`package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, etc.): purpose, deps, scripts
-- Top-level source layout: modules and what they do
-- `git -C <worktree-path> log --oneline -30`: recent direction
-- `gh release list --repo <owner>/<repo> --limit 10`: cadence and what shipped
-- `gh issue list --repo <owner>/<repo> --limit 100 --state all`: tracked, in flight, recently closed
-- `gh pr list --repo <owner>/<repo> --limit 50 --state all`: in flight or recently merged
-- `gh api --paginate repos/<owner>/<repo>/milestones --jq '.[].title'`: milestones to slot the plan into
+```bash
+gh issue list --repo <owner>/<repo> --limit 100 --state all
+gh pr list --repo <owner>/<repo> --limit 50 --state all
+gh api --paginate repos/<owner>/<repo>/milestones --jq '.[].title'
+```
 
 The issue and PR lists are capped at 100 and 50. Compare each against its real total:
 
@@ -140,7 +135,7 @@ Show one line per lens run in Step 3 with how many findings it returned, then su
 
 ### 5. Build the plan
 
-Build candidates from Step 3's findings, at most **10**, and put each through [the bar](#the-bar). Several findings with one root cause are one item. An area is a label for an item, not a quota to fill:
+Build candidates from Step 3's findings, at most 10, and put each through [the bar](#the-bar). Several findings with one root cause are one item. An area is a label for an item, not a quota to fill:
 
 - **Bugs**: real defects, edge cases, broken paths
 - **Features**: gaps aligned with stated goals, backed by the demand found
@@ -194,7 +189,7 @@ Present the plan ordered by return on investment, one entry per item:
 
 Number every list shown to the user; across repos, prefix IDs per repo (`P1`, `F1`). After the plan, list **Already covered**: each candidate dropped in Step 5 with the issue or PR that covers it, so the user sees the idea was considered and where it lives. Then one line, `Cut: <n> unverified, <n> refuted, <n> deliberate`, so the size of the plan is not mistaken for the size of the search.
 
-Then ask which items to file. Do **not** file anything without explicit approval. Fixing is not this skill's: a filed issue is `loachbot-github-issue`'s to work, and other people's open issues are `loachbot-triage`'s to sort.
+Then ask which items to file. Do not file anything without explicit approval. Fixing is not this skill's: a filed issue is `loachbot-github-issue`'s to work, and other people's open issues are `loachbot-triage`'s to sort.
 
 #### Filing issues
 
@@ -226,9 +221,6 @@ Report each created issue URL in plan order. Leave the rest unfiled, and do not 
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - Write nothing but the issues the user approved in Step 6: never push, open PRs, comment on or close existing issues, or edit the project's code. Locally, nothing beyond Step 2's worktree.
 <!-- SHARED: one-run-per-clone -->
 - One run per base clone at a time. LoachBot skills share `~/Projects/<owner>/<repo>` (GitHub) or `~/Projects/drupalcode/<project>` (drupal.org); two runs fetching, resetting or deleting branches in one clone corrupt each other. Different clones, and sub-agents within a run, may overlap.
