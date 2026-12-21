@@ -1,6 +1,7 @@
 ---
 name: loachbot-cleanup
 description: Find and remove what LoachBot runs left behind on this machine - stale git worktrees, their branches and fork remotes, DDEV projects and database containers - keeping anything with uncommitted or unpushed work. Local only. Use when the user wants to clean up after LoachBot, free the disk or ports old runs hold, asks what worktrees are left over, or asks to "run LoachBot Cleanup".
+effort: low
 metadata:
     author: RobLoach
     homepage: https://github.com/RobLoach/skills/blob/main/skills/loachbot-cleanup/SKILL.md
