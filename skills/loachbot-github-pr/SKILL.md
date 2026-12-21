@@ -107,6 +107,16 @@ It takes your open drafts most recently updated first, and passes over any with 
 - **6** → nothing to pick. End on "Nothing to do".
 - **5** → the search could not be read (stderr has `gh`'s message). Report it and stop.
 
+**If the prompt names one PR** (a session running several hands each run its own, [references/repeated-runs.md](references/repeated-runs.md)), skip the search above and judge only that one, by the same rules:
+
+```bash
+bash <this skill's directory>/scripts/pick-pr.sh <owner>/<repo> <number>
+```
+
+- **0** → picked, read as above.
+- **6** → it cannot be worked now; the `skipped` line on stderr says why. Report that and stop.
+- **5** → it could not be read. Report it and stop.
+
 Report the URL immediately:
 > Working on: https://github.com/<owner>/<repo>/pull/<number>
 

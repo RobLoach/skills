@@ -200,6 +200,48 @@ out_has "parked=true"
 out_has "replies:"
 out_has "Use JSON"
 
+named_issue() {
+    gh_is user <<'JSON'
+{"login": "me"}
+JSON
+    gh_is "repos/o/r/issues/$1" <<JSON
+{"number": $1, "title": "Named", "html_url": "https://x/$1", "repository_url": "https://api.github.com/repos/o/r",
+ "body": "${2:-}", "comments": 0, "created_at": "2026-01-01T00:00:00Z", "state": "open", "assignees": [{"login": "me"}]}
+JSON
+}
+
+t "pick-issue judges only the issue named, without searching"
+named_issue 8
+run "$PICK_ISSUE" o/r 8
+rc 0
+out_has "repo=o/r"
+out_has "number=8"
+out_has "url=https://x/8"
+never_called "gh search"
+
+t "pick-issue passes over a named issue that is blocked"
+named_issue 8 "Blocked by #3"
+gh_is "repos/o/r/issues/3" <<'JSON'
+{"state": "open"}
+JSON
+run "$PICK_ISSUE" o/r 8
+rc 6
+err_has "skipped o/r#8: blocked by #3 (open)"
+
+t "pick-issue exits 6 for a named pull request, and 5 for an unreadable number"
+named_issue 8
+gh_is "repos/o/r/issues/8" <<'JSON'
+{"number": 8, "pull_request": {}, "state": "open"}
+JSON
+run "$PICK_ISSUE" o/r 8
+rc 6
+err_has "skipped o/r#8: not an issue"
+run "$PICK_ISSUE" o/r 9
+rc 5
+err_has "cannot read o/r#9"
+run "$PICK_ISSUE" 8
+rc 64
+
 # ---------------------------------------------------------------------------------------
 # GitHub: pick-pr.sh
 # ---------------------------------------------------------------------------------------
@@ -257,6 +299,36 @@ gh_is "repos/o/r/issues/comments/11/reactions?content=rocket" <<'JSON'
 JSON
 run loachbot-github-pr/scripts/pick-pr.sh
 rc 6
+
+t "pick-pr judges only the PR named, by the same rules"
+gh_is pr-view-2 <<'JSON'
+{"number": 2, "title": "Named", "url": "https://x/2", "state": "OPEN", "isDraft": true}
+JSON
+for LIST in pulls/2/reviews pulls/2/comments; do
+    gh_is "repos/o/r/$LIST" <<'JSON'
+[]
+JSON
+done
+gh_is "repos/o/r/issues/2/comments" <<'JSON'
+[{"id": 11, "user": {"login": "me"}, "created_at": "2026-01-01T00:00:00Z", "html_url": "https://x/c11",
+  "body": "Rename this", "reactions": {"rocket": 0}}]
+JSON
+gh_is user <<'JSON'
+{"login": "me"}
+JSON
+run loachbot-github-pr/scripts/pick-pr.sh o/r 2
+rc 0
+out_has "number=2"
+out_has "url=https://x/2"
+never_called "gh search"
+gh_is pr-view-2 <<'JSON'
+{"number": 2, "title": "Named", "url": "https://x/2", "state": "OPEN", "isDraft": false}
+JSON
+run loachbot-github-pr/scripts/pick-pr.sh o/r 2
+rc 6
+err_has "skipped o/r#2: no longer an open draft"
+run loachbot-github-pr/scripts/pick-pr.sh o/r 3
+rc 5
 
 # ---------------------------------------------------------------------------------------
 # GitHub: wait-for-checks.sh

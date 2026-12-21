@@ -109,7 +109,9 @@ down here rather than left to be rediscovered:
   `pick-mr.sh` and `find-reviews.sh` apply the ordering and every skip rule, and print a
   `skipped <ref>: <reason>` line on stderr for each candidate passed over. The agent
   relays those; it does not re-derive them. A new reason to skip belongs in the script
-  and in `tests/run.sh`, not in prose.
+  and in `tests/run.sh`, not in prose. The four fixers' picks also judge one named item
+  by the same rules, and only read: repeated runs pick every item up front, then hand
+  each to its own sub-agent, three at a time and never two on one base clone.
 - **Composed text travels in a file.** A title, body or comment the agent wrote goes
   through `--body-file`, `git commit -F` or a quoted heredoc, and a title read back from
   the API goes into a variable. Retyped inside double quotes, a backtick or `$` in it is
