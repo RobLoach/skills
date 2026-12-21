@@ -47,7 +47,7 @@ End on one report in this shape, leaving out any line with nothing to say:
 >
 > Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
 >
-> Verified: \<the `report:` line the CI wait printed, verbatim\>
+> Verified: \<what ran locally and how it ended, or that nothing could; then the `report:` line the CI wait printed, verbatim\>
 >
 > \<this skill's own lines, from its report step\>
 >
@@ -157,7 +157,17 @@ On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path
 
 Address every comment from Step 2, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the proving command; independent comments can run side by side. Keep a note per comment of how it ended (the commit that handled it, why no change was needed, or why it is left for the user): Step 7 reports it.
 
-Test where possible, then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Then stage, and let the script commit and push to the PR's head:
+A comment that reports a bug is a bug:
+
+<!-- SHARED: reproduce-first -->
+For a bug, reproduce it first: write a test that fails for the reason reported, or find one that already does, then fix until it passes. Commit that test with the fix when the project has a test suite. When it has none, reproduce the bug by hand and say how in `Verified`, rather than adding test infrastructure.
+<!-- /SHARED: reproduce-first -->
+
+<!-- SHARED: verify-locally -->
+Before pushing, prove it in the worktree with the project's own checks, whichever exist: a `verify` skill (`.claude/skills/verify/SKILL.md`; follow it), the repo's own `check.sh` under `scripts/`, or a test command documented in `README`, `CONTRIBUTING`, `AGENTS.md`, `CLAUDE.md` or the package manifest's scripts. Fix what this change broke; a failure the base branch has too is not this run's to fix, but name it. If none exists, `Verified` says so rather than that tests passed.
+<!-- /SHARED: verify-locally -->
+
+Then review `git status --short` and stage only the files the change meant to touch: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them. Then stage, and let the script commit and push to the PR's head:
 
 ```bash
 cat > <tmp>/commit-message.txt <<'EOF'

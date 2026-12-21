@@ -50,7 +50,7 @@ End on one report in this shape, leaving out any line with nothing to say:
 >
 > Changed: \<what changed, in a sentence or two; for Parked or Stopped, what is pushed and what is not\>
 >
-> Verified: \<the `report:` line the CI wait printed, verbatim\>
+> Verified: \<what ran locally and how it ended, or that nothing could; then the `report:` line the CI wait printed, verbatim\>
 >
 > \<this skill's own lines, from its report step\>
 >
@@ -202,7 +202,13 @@ Its stderr carries `remote=fork-issue-<issue-iid>`, `fork_branch=` (`<fork-branc
 
 ### 5. Do the work
 
-Make the change, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the command that proves the fix. Then commit in the worktree, after checking `git -C <worktree-path> status --short` and staging only the files the change meant to touch (delete stray artifacts or leave them untracked):
+Make the change, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the command that proves the fix.
+
+<!-- SHARED: reproduce-first -->
+For a bug, reproduce it first: write a test that fails for the reason reported, or find one that already does, then fix until it passes. Commit that test with the fix when the project has a test suite. When it has none, reproduce the bug by hand and say how in `Verified`, rather than adding test infrastructure.
+<!-- /SHARED: reproduce-first -->
+
+Run the tests it touches, and the lint jobs CI will run, locally per [references/local-tests.md](references/local-tests.md) before pushing. Then commit in the worktree, after checking `git -C <worktree-path> status --short` and staging only the files the change meant to touch (delete stray artifacts or leave them untracked):
 
 ```bash
 cat > <tmp>/commit-message.txt <<'EOF'
