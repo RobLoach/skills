@@ -186,10 +186,10 @@ bash <this skill's directory>/scripts/wait-for-checks.sh <owner> <repo> <pr-numb
 ```
 
 <!-- SHARED: github-wait-for-checks -->
-Run it with a 10-minute tool timeout (600000 ms): it ends within `LOACHBOT_CHECKS_CEILING` (9 minutes), and a shorter limit kills it before it can exit with a code. Its last line, `report: …`, is the verdict for the closing report: copy it, never compose your own.
+Run it in the background and act on its exit code when notified; without background commands, give it a 10-minute tool timeout (it ends within `LOACHBOT_CHECKS_CEILING`, 9 minutes). Its last line, `report: …`, is the verdict for the closing report: copy it, never compose your own.
 
 - **0** → passed, or no CI; the `report:` line says which. Stderr lists steps that failed under `continue-on-error` while their check stayed green: fix one only if this change caused it. Continue.
-- **8** → still pending, or status unreadable (stderr says which), when the call ended. Run it again; after three runs, end the run as Stopped with the pending checks and the PR URL, leaving the item as it is; a later run picks it up.
+- **8** → still pending, or status unreadable (stderr says which), when the call ended. Run it once more; on a second 8, end the run as Stopped with the pending checks and the PR URL, leaving the item as it is; a later run picks it up.
 - **1** → a check failed. Get the run id from `gh pr checks <pr-number> --repo <owner>/<repo> --json name,state,link`, read `gh run view <run-id> --repo <owner>/<repo> --log-failed`, fix and push as above. At most two attempts, and never finish the run while red; if still red or it needs human judgment, [park](#parking) it, naming the failing checks.
 - **7** → nothing failed, but a check was cancelled or is waiting on approval (action required); there is no log to fix. Once per run, re-run each such run (id from the same `link`) with `gh run rerun <run-id> --repo <owner>/<repo>` and wait again. If it returns 7 again, end the run as Stopped with the checks and the PR URL, leaving the item as it is.
 <!-- /SHARED: github-wait-for-checks -->
