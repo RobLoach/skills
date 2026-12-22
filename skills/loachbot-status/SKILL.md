@@ -1,6 +1,7 @@
 ---
 name: loachbot-status
 description: Show what the LoachBot skills have left waiting on you across GitHub and drupal.org - parked questions to answer, Pull Requests and merge requests to review, unresolved review threads, and what is still queued for the fixers. Read-only. Use when the user asks what is waiting on them, what LoachBot is blocked on, for a status or overview of their open issues, Pull Requests and merge requests, or to "run LoachBot Status".
+effort: low
 metadata:
     author: RobLoach
     homepage: https://github.com/RobLoach/skills/blob/main/skills/loachbot-status/SKILL.md
