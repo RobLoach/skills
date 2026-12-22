@@ -23,6 +23,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -79,7 +81,6 @@ bash <this skill's directory>/scripts/park.sh <owner> <repo> <number> <tmp>/ques
 It posts the question as you, then appends ` (Needs Info)` to the title. Then stop, without un-assigning or marking it ready. When the pick reports `parked=true`, the item was parked and has since been answered: run the same command with `--lift` in place of the file before working on it.
 
 - **0** → parked, or lifted.
-- **5** → the title could not be read, and nothing was posted. Report it and stop.
 - Any other non-zero → a write failed, and stderr says whether the question was posted. Report it and stop; never run it again, which would post the question twice.
 <!-- /SHARED: parking -->
 
@@ -105,7 +106,6 @@ It takes issues somebody has commented on first, most recently updated first, th
 
 - **0** → picked: `repo=`, `number=`, `url=` and `title=`. With `parked=true` the `replies:` below them, yours only, are clarification for Step 2; lift the park ([Parking](#parking)).
 - **6** → nothing to pick. End on "Nothing to do".
-- **5** → the search or the logged-in user could not be read (stderr has `gh`'s message). Report it and stop.
 
 Report the pick to the user immediately:
 > Working on: https://github.com/<owner>/<repo>/issues/<number>
@@ -140,7 +140,6 @@ On **0** or **9**, note three printed values for the blocks below: the worktree 
 <!-- SHARED: github-worktree-exit-9 -->
 - **5** → the base clone's `origin` is not `<owner>/<repo>` (stderr shows the URL), e.g. the user's clone of a fork. Report it and stop; never re-point or rename the user's remotes.
 - **9** → a submodule could not be fetched (stderr names it); the worktree is still usable. If the work does not touch that submodule, continue without it. Otherwise [park](#parking) it, naming the submodule.
-- Any other non-zero → stderr names the failing command. Report it and stop; do not force through.
 <!-- /SHARED: github-worktree-exit-9 -->
 
 Make the change, delegating per [Sub-agents](#sub-agents) with `<worktree-path>` and the command that proves the fix. Test where possible, then review `git status --short` and stage only the files the fix meant to change: delete stray artifacts (screenshots, test output) or leave them untracked, never commit them.
@@ -165,7 +164,6 @@ Leave `<remote-sha>` off when setup printed it empty. Each later push in this ru
 - **0** → pushed, and a PR exists. Note `pr_number=` as `<pr-number>`, and `pushed=` for the next lease.
 - **6** → nothing was staged and the branch has no commits of its own: already fixed, or a question rather than a defect. Open no Pull Request; [park](#parking) it with a comment saying what you found, so a human decides whether to close it.
 - **3** → somebody else pushed to the branch. Report it and stop; never fetch and retry.
-- **5** or **7** → a read failed, or the worktree is not on `fix/issue-<number>`; stderr says which, and whether the push happened. Report it and stop.
 - Any other non-zero → the commit, the push or the create failed. For lack of access, [park](#parking) it: that is a permissions problem for a human, not a reason to fork. Otherwise report it and stop.
 
 Verify CI:

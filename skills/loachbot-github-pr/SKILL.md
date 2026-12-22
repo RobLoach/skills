@@ -23,6 +23,8 @@ metadata:
 
 Scripts run as `bash <this skill's directory>/scripts/<name>.sh`; each header documents arguments and exit codes. `<tmp>` is a per-run `mktemp -d` directory, never a fixed `/tmp` path: runs may overlap.
 
+An exit code not listed where its script runs means the script could not do its job, most often 5 (something could not be read): relay its stderr, report it and stop. Never retry it or work around it by hand.
+
 Text you compose (a title, a comment, a commit message) reaches a command through a file written with a quoted heredoc (`<<'EOF'`), never inside double quotes, where the shell runs backticks and `$(…)`. Text that already exists, such as a title, is read into a variable, not retyped.
 <!-- /SHARED: conventions -->
 
@@ -79,7 +81,6 @@ bash <this skill's directory>/scripts/park.sh <owner> <repo> <number> <tmp>/ques
 It posts the question as you, then appends ` (Needs Info)` to the title. Then stop, without un-assigning or marking it ready. When the pick reports `parked=true`, the item was parked and has since been answered: run the same command with `--lift` in place of the file before working on it.
 
 - **0** → parked, or lifted.
-- **5** → the title could not be read, and nothing was posted. Report it and stop.
 - Any other non-zero → a write failed, and stderr says whether the question was posted. Report it and stop; never run it again, which would post the question twice.
 <!-- /SHARED: parking -->
 
@@ -105,7 +106,6 @@ It takes your open drafts most recently updated first, and passes over any with 
 
 - **0** → picked: `repo=`, `number=`, `url=` and `title=`. With `parked=true` the `replies:` below them, yours only, are clarification for Steps 2 and 4; lift the park ([Parking](#parking)).
 - **6** → nothing to pick. End on "Nothing to do".
-- **5** → the search could not be read (stderr has `gh`'s message). Report it and stop.
 
 Report the URL immediately:
 > Working on: https://github.com/<owner>/<repo>/pull/<number>
@@ -119,7 +119,6 @@ bash <this skill's directory>/scripts/fetch-feedback.sh <owner> <repo> <number>
 ```
 
 - **0** → one JSON line per `kind`: `pr` (`title`, `body`, `head`), `review` (`on_head: true` when no push has followed it), `comment` and `inline`, the comments with the numeric `id` Step 4 reacts to. [Parking](#parking) questions are already left out.
-- **5** → a read failed (stderr names it). Report it and stop; a partial list would hide work.
 
 Review summaries take no reactions; treat them as context. Address comments with `handled: false` (not yet 🚀'd). Handled comments stay binding: if one said a change is not needed, do not reintroduce it. For a resumed `(Needs Info)` PR, apply Step 1's replies to the comments they answer.
 
@@ -137,7 +136,6 @@ bash <this skill's directory>/scripts/push-pr.sh <owner> <repo> <number> --check
 
 - **0** → it can. Continue.
 - **7** → nothing here can push to the PR: its fork is gone, or it is somebody else's and does not allow maintainer edits (stderr says which). [Park](#parking) it without a worktree, asking the fork's owner to enable "Allow edits by maintainers" (or restore the fork); parking keeps the next run from picking it again.
-- **5**, or any other non-zero → the PR or the logged-in user could not be read. Report it and stop.
 
 ```bash
 bash <this skill's directory>/scripts/setup-github-worktree.sh <owner> <repo> pr <number>
@@ -150,7 +148,6 @@ On **0** or **9**, note the worktree path it prints on stdout as `<worktree-path
 <!-- SHARED: github-worktree-exit-9 -->
 - **5** → the base clone's `origin` is not `<owner>/<repo>` (stderr shows the URL), e.g. the user's clone of a fork. Report it and stop; never re-point or rename the user's remotes.
 - **9** → a submodule could not be fetched (stderr names it); the worktree is still usable. If the work does not touch that submodule, continue without it. Otherwise [park](#parking) it, naming the submodule.
-- Any other non-zero → stderr names the failing command. Report it and stop; do not force through.
 <!-- /SHARED: github-worktree-exit-9 -->
 
 ### 4. Do the work
@@ -170,8 +167,6 @@ bash <this skill's directory>/scripts/push-pr.sh <owner> <repo> <number> <worktr
 - **0** → pushed. Note `pushed=` for Step 6.
 - **6** → nothing was staged and nothing is new: no code changed. Continue.
 - **3** → the PR's head moved: somebody else pushed. Report it and stop; never fetch and retry.
-- **5** or **7** → as in Step 3: report it and stop.
-- Any other non-zero → git's message is on stderr. Report it and stop.
 
 A comment asking to fix conflicts means rebase, never merge: note the PR head first (`gh pr view <number> --repo <owner>/<repo> --json headRefOid --jq .headRefOid`), then in the worktree `git fetch origin` and `git rebase origin/<base>`, where `<base>` is `gh pr view <number> --repo <owner>/<repo> --json baseRefName --jq .baseRefName`. Push with the same call, adding the noted head as a last argument: it forces, leased against that head, so a human's push since then is refused rather than overwritten. Regenerate conflicting generated or built files with the project's build rather than hand-merging them. If a conflict needs judgment, `git rebase --abort` and leave the comment unreacted.
 
