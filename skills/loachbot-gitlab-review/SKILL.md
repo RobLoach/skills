@@ -158,7 +158,7 @@ Exit **7** means the wrong project or job id: check both.
 
 ### 6. Post the findings
 
-Number the findings, blocking first; the numbers are how the user picks which to have fixed in Step 8.
+Number the findings, blocking first; the numbers are how the user picks which to have fixed in Step 8. Each carries its evidence: `path:line`, or for a pipeline failure the job and the log line; without evidence it is not a finding. Post at most five suggestions, the ones that matter most; blocking findings have no cap.
 
 **Report here only** when the user asked for the review in chat, or not to post it: post nothing to GitLab and skip Step 7. Reply as in Step 9.
 
