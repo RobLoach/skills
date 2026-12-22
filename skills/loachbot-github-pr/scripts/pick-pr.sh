@@ -4,11 +4,13 @@
 # was passed over.
 #
 # Usage: bash scripts/pick-pr.sh [<owner>/<repo>] [<owner>/<repo>#<number>...]
+#        bash scripts/pick-pr.sh <owner>/<repo> <number>
 #
 # Candidates are open draft PRs you authored and are assigned, most recently updated
 # first, account-wide or in <owner>/<repo>. Each `<owner>/<repo>#<number>` names one to
 # pass over: an item an earlier run in this session already handled, parked or stopped
-# on.
+# on. The second form judges only the one PR named, by the same rules: how a session
+# that picked several up front hands each one to its own run.
 #
 # A draft is passed over, with one `skipped` line on stderr saying why, when:
 #   - its title ends " (Needs Info)" and check-parked.sh finds no answer from you;
@@ -23,27 +25,31 @@
 # Exit codes:
 #   0  Picked. Stdout is repo=, number=, url=, parked= and title= lines; for a parked
 #      PR a `replies:` line follows, then your answers, one JSON object per line.
-#   5  The search could not be read; gh's message is on stderr.
+#   5  The search or the named PR could not be read; gh's message is on stderr.
 #   6  Nothing to pick: no candidates, or every one was passed over (see stderr).
 
 set -euo pipefail
 
 usage() {
     echo "usage: bash scripts/pick-pr.sh [<owner>/<repo>] [<owner>/<repo>#<number>...]" >&2
+    echo "       bash scripts/pick-pr.sh <owner>/<repo> <number>" >&2
     exit 64
 }
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 REPO=
+NAMED=
 SKIP=' '
 for ARG in "$@"; do
     case $ARG in
         */*'#'*) SKIP+="$(lower "$ARG") " ;;
         */*) [ -z "$REPO" ] || usage; REPO=$ARG ;;
-        *) usage ;;
+        *[!0-9]* | '') usage ;;
+        *) [ -z "$NAMED" ] || usage; NAMED=$ARG ;;
     esac
 done
+[ -z "$NAMED" ] || [ -n "$REPO" ] || usage
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ERR=$(mktemp)
@@ -52,7 +58,15 @@ trap 'rm -f "$ERR"' EXIT
 ARGS=(--draft --author=@me --assignee=@me --state=open --sort=updated --limit=30)
 [ -z "$REPO" ] || ARGS+=(--repo "$REPO")
 
-if ! FOUND=$(gh search prs "${ARGS[@]}" --json number,title,url,repository \
+if [ -n "$NAMED" ]; then
+    if ! FOUND=$(gh pr view "$NAMED" --repo "$REPO" --json number,title,url \
+        --jq '[(.number | tostring), .url, .title] | @tsv' 2>"$ERR"); then
+        cat "$ERR" >&2
+        echo "cannot read $REPO#$NAMED" >&2
+        exit 5
+    fi
+    FOUND="$REPO"$'\t'"$FOUND"
+elif ! FOUND=$(gh search prs "${ARGS[@]}" --json number,title,url,repository \
     --jq '.[] | [.repository.nameWithOwner, (.number | tostring), .url, .title] | @tsv' 2>"$ERR"); then
     cat "$ERR" >&2
     echo "cannot search pull requests" >&2
