@@ -34,9 +34,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: plan-findings -->
@@ -168,7 +166,7 @@ Show one line per lens run in Step 4 with how many findings it returned, then su
 
 ### 6. Build the plan
 
-Build candidates from Step 4's findings, at most **10**, and put each through [the bar](#the-bar). Several findings with one root cause are one item. Each is one coherent unit of work (split epics), with a title under 70 characters, a category, a priority justified by Step 5, an effort, impact and confidence, and a branch from `branches`. "The default branch" is an answer, not a default: name why when it is another.
+Build candidates from Step 4's findings, at most 10, and put each through [the bar](#the-bar). Several findings with one root cause are one item. Each is one coherent unit of work (split epics), with a title under 70 characters, a category, a priority justified by Step 5, an effort, impact and confidence, and a branch from `branches`. "The default branch" is an answer, not a default: name why when it is another.
 
 Check each candidate against `open_issues`, `recently_closed` and `open_merge_requests`, and when `capped` or `read_errors` names one of them, search:
 
@@ -192,7 +190,7 @@ Present the plan as a numbered list, highest return on investment first, one ent
     <"Blocked by <n>", when it depends on another item>
 ```
 
-After it, list **Already covered**: each candidate dropped in Step 6 with the issue or merge request that covers it, so the user sees the idea was considered and where it lives. Then one line, `Cut: <n> unverified, <n> refuted, <n> deliberate`, so the size of the plan is not mistaken for the size of the search. Then ask which issues to file. Do **not** file anything without explicit approval.
+After it, list **Already covered**: each candidate dropped in Step 6 with the issue or merge request that covers it, so the user sees the idea was considered and where it lives. Then one line, `Cut: <n> unverified, <n> refuted, <n> deliberate`, so the size of the plan is not mistaken for the size of the search. Then ask which issues to file. Do not file anything without explicit approval.
 
 Make each approved issue self-contained: carry Step 4's evidence (paths, line references, commits, links, the job or command that shows it), Step 5's reason, and each dependency on an issue filed earlier in this run on a line of its own, as `Blocked by #3615838`. `loachbot-gitlab-issue` reads that line and leaves the issue alone until the other is closed. Include facts from memory or notes only if fit for a public queue: no client or personal details, credentials or internal URLs.
 
@@ -262,9 +260,6 @@ Report, in plan order, each filed issue's URL or drafted body. Do not list unapp
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - Write nothing to drupal.org except the issues the user explicitly approved, plus a `/do:label` note when filing dropped their labels: no other comments or `/do:` commands, no labels on existing items, no branches, no merge requests, no code edits.
 - Never file into a queue you could not check for duplicates without saying so first.
 <!-- SHARED: ai-disclosure -->

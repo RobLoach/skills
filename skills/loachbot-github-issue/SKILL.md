@@ -31,9 +31,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: closing-lines -->
@@ -212,9 +210,6 @@ End per [How a run ends](#how-a-run-ends). `Done` links the Pull Request, and `N
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - One issue per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Never comment except to ask for clarification; when the task is unclear, [park](#parking) it.
 - Run all git operations for an issue inside its worktree; never `git checkout` or commit in the base clone, which stays on the default branch.

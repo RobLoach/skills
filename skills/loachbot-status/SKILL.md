@@ -100,9 +100,6 @@ only `queued` items are left.
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - **Read-only.** No comment, label, title, assignment, reaction or push, not even to
   un-park an item the user has clearly answered.
 - **Do not start another skill**, and do not open items one by one: the three scripts are

@@ -34,9 +34,7 @@ Text you compose (a title, a comment, a commit message) reaches a command throug
 <!-- SHARED: sub-agents -->
 ## Sub-agents
 
-Delegate what is more than a look: reading across several files, or a change that needs a build or a test run. Launch read-only sub-agents together in one message; keep writes sequential. The main thread keeps the pick, `gh`/`glab`, `git` and the report.
-
-Sub-agents start empty, so every prompt carries the absolute path to work in, the outcome wanted, the command that proves it, what to report, and "Do not commit, push, or open a Pull Request." Check a report against the diff or by re-running the command, and wait for every sub-agent before reporting.
+Delegate reading across several files, or a change that needs a build or a test run. The main thread keeps the pick, `gh`/`glab`, `git` and the report, and writes run one at a time. Every sub-agent prompt includes "Do not commit, push, or open a Pull Request."
 <!-- /SHARED: sub-agents -->
 
 <!-- SHARED: closing-lines -->
@@ -106,9 +104,9 @@ Every `skipped` line on stderr says why an issue was passed over (an open merge 
 - **0** → picked: `kind=`, `project=`, `iid=`, `url=` and `title=` (the order and the state allowlist are in the script's header).
 - **6** → nothing to pick up. End on "Nothing to do".
 
-`kind=resume` is an earlier run's claim with no merge request yet: **skip Step 2** for it.
+`kind=resume` is an earlier run's claim with no merge request yet: skip Step 2 for it.
 
-`kind=parked` was parked by an earlier run's Step 8 question, and the `replies:` under the pick are what has been said since. If they answer the question, take the issue: they clarify Step 3. If not, do **not** ask again: run the pick again with this issue added to the ones to pass over, and say so in the closing report.
+`kind=parked` was parked by an earlier run's Step 8 question, and the `replies:` under the pick are what has been said since. If they answer the question, take the issue: they clarify Step 3. If not, do not ask again: run the pick again with this issue added to the ones to pass over, and say so in the closing report.
 
 Read the picked issue for Step 3:
 
@@ -286,7 +284,7 @@ After two failed attempts, park per Step 8. After **7** or **8**, end as Stopped
 
 ### 8. When it's unclear
 
-If it needs a decision you cannot make, or CI stays red for a human reason, ask once and stop, in **one comment**:
+If it needs a decision you cannot make, or CI stays red for a human reason, ask once and stop, in one comment:
 
 ```bash
 glab issue note <issue-iid> -R git.drupalcode.org/<namespace>/<project> -m "$(cat <<'EOF'
@@ -305,7 +303,7 @@ Remove the worktree as in Step 9, and end on a Parked line.
 
 ### 9. Hand it back
 
-With every job green, hand back in **one comment**. Post the `/do:` drupalbot lines **verbatim**, not as GitLab quick actions, so it works without a project role.
+With every job green, hand back in one comment. Post the `/do:` drupalbot lines verbatim, not as GitLab quick actions, so it works without a project role.
 
 ```bash
 glab issue note <issue-iid> -R git.drupalcode.org/<namespace>/<project> -m "$(cat <<'EOF'
@@ -333,8 +331,8 @@ bash <this skill's directory>/scripts/confirm-handback.sh <project> <issue-iid>
 ```
 
 - **0** → unassigned and at `state::needsReview`. Continue.
-- **6** → not both within the wait. Tell the user and point at the issue; do **not** post again.
-- **5** → your own user could not be read, so nothing was confirmed. Tell the user to check the issue by hand; do **not** post again.
+- **6** → not both within the wait. Tell the user and point at the issue; do not post again.
+- **5** → your own user could not be read, so nothing was confirmed. Tell the user to check the issue by hand; do not post again.
 
 Tear down the worktree, after stopping anything [references/local-tests.md](references/local-tests.md) had you start:
 
@@ -362,9 +360,6 @@ End per [How a run ends](#how-a-run-ends), in chat, not on the issue. `Done` lin
 
 ## Rules
 
-<!-- SHARED: plain-report -->
-- Report plainly. No preamble, no recap of the steps taken, no praise, no hedging, no filler: every line is a fact, a link or an instruction.
-<!-- /SHARED: plain-report -->
 - One issue per run; for several, read [references/repeated-runs.md](references/repeated-runs.md) first.
 - Push to the issue's `fork-issue-<issue-iid>` remote, never to `upstream`, and never with a force other than a `--force-with-lease` against a SHA you noted.
 - Never rewrite or revert another contributor's commits; a conflict with their work is a Step 8 park.
